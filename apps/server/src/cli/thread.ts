@@ -1287,16 +1287,39 @@ const answerPendingQuestion = Effect.fn("cli.thread.answerPendingQuestion")(func
   return requestId;
 });
 
+const sendModeFlag = Flag.Literals("mode", ["queue", "auto", "steer"]).pipe(
+  Flag.withDescription(
+    "queue: a busy thread gets it as its next turn. auto: steers a running turn, starts an idle thread. steer: joins the running turn.",
+  ),
+  Flag.withDefault("queue" as const),
+);
+
+export const sendThreadMessage = (
+  tools: ThreadTools,
+  input: {
+    readonly threadId: ThreadId;
+    readonly message: string;
+    readonly mode: "queue" | "auto" | "steer";
+    readonly output: Effect.Success<ReturnType<typeof readOutputSchema>>;
+  },
+) =>
+  tools.call(
+    "t3_thread_send",
+    { threadId: input.threadId, message: input.message, mode: input.mode, ...input.output },
+    OrchestratorMcpThreadSendResult,
+  );
+
 const threadSendCommand = Command.make("send", {
   ...projectLocationFlags,
   thread: threadArgument,
   message: messageArgument,
+  mode: sendModeFlag,
   outputSchema: outputSchemaFlag,
   wait: waitFlag,
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Send a message to a thread. A busy thread gets it as its next turn; nothing is interrupted. A thread waiting on a question gets it as the answer.",
+    "Send a message to a thread. By default a busy thread gets it as its next turn; --mode auto steers a running turn instead. A thread waiting on a question gets it as the answer.",
   ),
   Command.withHandler((flags) =>
     Effect.gen(function* () {
@@ -1325,11 +1348,12 @@ const threadSendCommand = Command.make("send", {
               ? printJson({ threadId, requestId, delivery: "answered" })
               : Console.log("Answered.");
           }
-          const sent = yield* tools.call(
-            "t3_thread_send",
-            { threadId, message, mode: "queue", ...output },
-            OrchestratorMcpThreadSendResult,
-          );
+          const sent = yield* sendThreadMessage(tools, {
+            threadId,
+            message,
+            mode: flags.mode,
+            output,
+          });
           if (flags.wait) {
             return yield* finishRun(tools, {
               threadId,
