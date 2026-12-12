@@ -72,7 +72,6 @@ back_up_official_wrapper
 write_dropin
 write_wrapper
 offset="$(log_size)"
-readonly offset
 restart_service
 verify_service "$offset" "$fork_t3" "$version"
 report_activity_publishing "$offset" 180 || {

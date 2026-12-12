@@ -67,6 +67,10 @@ checkout_crew() {
 
 build() {
   cd "$source_dir"
+  step "T3 Connect public config from scripts/sth/connect.env"
+  set -a
+  source scripts/sth/connect.env
+  set +a
   step "Install dependencies"
   timeout 900 vp i
   step "Stamp version $version"
