@@ -60,6 +60,7 @@ import {
 } from "@t3tools/client-runtime/state/thread-search";
 import { foldSearchQuery, rankMessageMatches } from "@t3tools/shared/paletteSearch";
 import { findForMessageMatch, openThreadFindOnQuery } from "./chat/threadFindStore";
+import { PluginSidebarThreadList } from "~/plugins/host";
 import {
   threadRuntimeCanArchive,
   type EnvironmentThreadShell,
@@ -1170,6 +1171,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     canClearMissingScope: allProjectSnapshotsReady && allProjectConfigsReady,
   });
   const isSearchingThreads = threadSearchQuery.trim().length > 0;
+  const showsPluginThreadList = PluginSidebarThreadList !== undefined && !isSearchingThreads;
   const threads = useQuietThreadShells(isSearchingThreads);
   const promotingDraftThreadKeys = usePromotingDraftThreadKeys();
   const listedThreads =
@@ -3553,7 +3555,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           </SidebarGroup>
         }
       >
-        <SidebarGroup className="flex-1" role="presentation">
+        {PluginSidebarThreadList && showsPluginThreadList ? (
+          <SidebarGroup className="flex-1">
+            <PluginSidebarThreadList />
+          </SidebarGroup>
+        ) : null}
+        <SidebarGroup className={showsPluginThreadList ? "hidden" : "flex-1"} role="presentation">
           {isSearchingThreads ? (
             threadSearchResults.length > 0 ? (
               <DndContext
