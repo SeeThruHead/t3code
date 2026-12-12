@@ -41,7 +41,6 @@ say "rolling $unit and $wrapper back to the official runtime $official_version"
 remove_dropin
 restore_wrapper
 offset="$(log_size)"
-readonly offset
 restart_service
 verify_service "$offset" "$official_t3" "$official_version"
 report_activity_publishing "$offset" 180 || say "check T3 Connect if agent activity should be publishing"
