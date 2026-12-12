@@ -32,6 +32,7 @@ import {
   resolveProject,
   sendThreadMessage,
   threadCommand,
+  ThreadToolFailedError,
   type ThreadTools,
   waitForRun,
 } from "./thread.ts";
@@ -465,6 +466,30 @@ it.effect(
         ],
       );
     }),
+);
+
+it.effect("send queues the message when the server refuses the requested mode", () =>
+  Effect.gen(function* () {
+    const sent = { threadId, runId, delivery: "queued" };
+    const calls: Array<unknown> = [];
+    const call = ((_tool: string, args: Readonly<Record<string, unknown>>) => {
+      calls.push(args);
+      return args["mode"] === "auto"
+        ? Effect.fail(new ThreadToolFailedError({ tool: "t3_thread_send", detail: "no auto" }))
+        : Effect.succeed(sent);
+    }) as ThreadTools["call"];
+
+    const result = yield* sendThreadMessage(
+      { call },
+      { threadId, message: "hi", mode: "auto", output: {} },
+    );
+
+    assert.deepStrictEqual(result, sent);
+    assert.deepStrictEqual(calls, [
+      { threadId, message: "hi", mode: "auto" },
+      { threadId, message: "hi", mode: "queue" },
+    ]);
+  }),
 );
 
 it.effect("start sends each --option as a typed model option", () =>
