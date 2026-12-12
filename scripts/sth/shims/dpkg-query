@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+owning_package() {
+  printf '%s: %s\n' "$(pacman -Qqo "$1")" "$1"
+}
+
+package_versions() {
+  local version
+  version="$(pacman -Q "$1" | cut -d' ' -f2)"
+  printf '%s %s %s' "$version" "$1" "$version"
+}
+
+case "${1:-}" in
+  -S) owning_package "$2" ;;
+  -W) package_versions "${!#}" ;;
+  *) echo "dpkg-query stand-in only answers -S and -W" >&2; exit 2 ;;
+esac
