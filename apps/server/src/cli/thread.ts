@@ -1104,12 +1104,21 @@ export const sendThreadMessage = (
     readonly mode: "queue" | "auto" | "steer";
     readonly output: Effect.Success<ReturnType<typeof readOutputSchema>>;
   },
-) =>
-  tools.call(
-    "t3_thread_send",
-    { threadId: input.threadId, message: input.message, mode: input.mode, ...input.output },
-    OrchestratorMcpThreadSendResult,
-  );
+) => {
+  const send = (mode: "queue" | "auto" | "steer") =>
+    tools.call(
+      "t3_thread_send",
+      { threadId: input.threadId, message: input.message, mode, ...input.output },
+      OrchestratorMcpThreadSendResult,
+    );
+  const queueInstead = (refused: ThreadToolFailedError) =>
+    Console.error(`--mode ${input.mode} was refused (${refused.detail}); queueing instead.`).pipe(
+      Effect.andThen(send("queue")),
+    );
+  return input.mode === "queue"
+    ? send("queue")
+    : send(input.mode).pipe(Effect.catchTags({ ThreadToolFailedError: queueInstead }));
+};
 
 const threadSendCommand = Command.make("send", {
   ...projectLocationFlags,
