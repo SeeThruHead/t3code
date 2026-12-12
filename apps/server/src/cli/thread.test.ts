@@ -30,6 +30,7 @@ import {
   launchModelSelection,
   readLatestMessages,
   resolveProject,
+  sendThreadMessage,
   threadCommand,
   type ThreadTools,
   waitForRun,
@@ -444,6 +445,26 @@ it.effect("--wait stops when the thread waits for an answer instead of polling f
 
     assert.deepStrictEqual(yield* waitForRun(tools, threadId, runId), { type: "needs_input" });
   }),
+);
+
+it.effect(
+  "send passes --mode to the server, so auto steers a running turn instead of queueing",
+  () =>
+    Effect.gen(function* () {
+      const sent = { threadId, runId, delivery: "steered" };
+      const { tools, calls } = scriptedTools({ t3_thread_send: [sent, sent] });
+
+      yield* sendThreadMessage(tools, { threadId, message: "hi", mode: "auto", output: {} });
+      yield* sendThreadMessage(tools, { threadId, message: "hi", mode: "queue", output: {} });
+
+      assert.deepStrictEqual(
+        calls.map((entry) => entry.args),
+        [
+          { threadId, message: "hi", mode: "auto" },
+          { threadId, message: "hi", mode: "queue" },
+        ],
+      );
+    }),
 );
 
 it.effect("start sends each --option as a typed model option", () =>

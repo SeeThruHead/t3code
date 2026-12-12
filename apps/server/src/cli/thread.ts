@@ -1089,16 +1089,39 @@ const threadStartCommand = Command.make("start", {
   ),
 );
 
+const sendModeFlag = Flag.Literals("mode", ["queue", "auto", "steer"]).pipe(
+  Flag.withDescription(
+    "queue: a busy thread gets it as its next turn. auto: steers a running turn, starts an idle thread. steer: joins the running turn.",
+  ),
+  Flag.withDefault("queue" as const),
+);
+
+export const sendThreadMessage = (
+  tools: ThreadTools,
+  input: {
+    readonly threadId: ThreadId;
+    readonly message: string;
+    readonly mode: "queue" | "auto" | "steer";
+    readonly output: Effect.Success<ReturnType<typeof readOutputSchema>>;
+  },
+) =>
+  tools.call(
+    "t3_thread_send",
+    { threadId: input.threadId, message: input.message, mode: input.mode, ...input.output },
+    OrchestratorMcpThreadSendResult,
+  );
+
 const threadSendCommand = Command.make("send", {
   ...projectLocationFlags,
   thread: threadArgument,
   message: messageArgument,
+  mode: sendModeFlag,
   outputSchema: outputSchemaFlag,
   wait: waitFlag,
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Send a message to a thread. A busy thread gets it as its next turn; nothing is interrupted.",
+    "Send a message to a thread. By default a busy thread gets it as its next turn; --mode auto steers a running turn instead.",
   ),
   Command.withHandler((flags) =>
     Effect.gen(function* () {
@@ -1110,11 +1133,12 @@ const threadSendCommand = Command.make("send", {
         Effect.fn("cli.thread.send")(function* (tools) {
           // Work already running when this is sent is not this message's to wait for.
           const followWakes = flags.wait ? yield* threadIsIdle(tools, threadId) : false;
-          const sent = yield* tools.call(
-            "t3_thread_send",
-            { threadId, message, mode: "queue", ...output },
-            OrchestratorMcpThreadSendResult,
-          );
+          const sent = yield* sendThreadMessage(tools, {
+            threadId,
+            message,
+            mode: flags.mode,
+            output,
+          });
           if (flags.wait) {
             return yield* finishRun(tools, {
               threadId,
