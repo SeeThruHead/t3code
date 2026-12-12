@@ -90,6 +90,7 @@ import { formatChatTimestampTooltip, formatDayAwareTimestamp } from "../../times
 import { WorkflowOpeningBlock } from "./WorkflowOpeningBlock";
 import { useTallEnoughToFold } from "./useTallEnoughToFold";
 import { TimelineRowCtx, TimelineRowActivityCtx, type TimelineRow } from "./timelineRowContext";
+import { pluginFoldsMessage } from "~/plugins/host";
 import {
   MESSAGE_HEADING_LEVEL,
   MessageAuthorHeading,
@@ -544,7 +545,9 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
   );
   const userMessage = resolveUserMessagePresentation(row.message);
   // Messages from other agents fold to one line so the user's own messages stay easy to find.
-  const folded = userMessage.attribution === "agent";
+  const folded =
+    pluginFoldsMessage({ environmentId: ctx.activeThreadEnvironmentId, message: row.message }) ??
+    userMessage.attribution === "agent";
   const [expanded, setExpanded] = useState(false);
   const revealFoldRef = findRevealRef(() => setExpanded(true));
   const senderShell = useQuietThreadShell(folded ? senderRef : null);
