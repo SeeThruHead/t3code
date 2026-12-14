@@ -1,9 +1,5 @@
 #!/usr/bin/env bash
 
-readonly unit="t3code.service"
-readonly unit_file="$HOME/.config/systemd/user/$unit"
-readonly dropin_dir="$unit_file.d"
-readonly dropin="$dropin_dir/50-t3-fork.conf"
 readonly wrapper="$HOME/.local/bin/t3"
 readonly fork_home="$HOME/.local/share/t3-fork"
 readonly wrapper_backup="$fork_home/backup/t3.wrapper.official"
@@ -15,7 +11,7 @@ readonly fork_marker="# t3-fork wrapper"
 say() { printf '%s: %s\n' "$(basename "$0")" "$*"; }
 fail() { printf '%s: FAILED: %s\n' "$(basename "$0")" "$*" >&2; exit 1; }
 
-log_size() { stat -c %s "$service_log"; }
+log_size() { wc -c < "$service_log" | tr -d '[:space:]'; }
 
 log_since() { tail -c +"$(($1 + 1))" "$service_log"; }
 
@@ -36,27 +32,19 @@ replace_wrapper() {
   mv "$staged" "$wrapper"
 }
 
-restart_service() {
-  say "systemctl --user daemon-reload"
-  systemctl --user daemon-reload
-  say "systemctl --user restart $unit"
-  timeout 120 systemctl --user restart "$unit"
-}
-
-main_executable() {
-  local pid
-  pid="$(systemctl --user show "$unit" -p MainPID --value)"
-  [[ "$pid" != "0" ]] || fail "$unit has no main process"
-  readlink -f "/proc/$pid/exe"
-}
+case "$(uname -s)" in
+  Linux) source "$(dirname "${BASH_SOURCE[0]}")/service-systemd.sh" ;;
+  Darwin) source "$(dirname "${BASH_SOURCE[0]}")/service-launchd.sh" ;;
+  *) fail "no service recipe for $(uname -s)" ;;
+esac
 
 verify_service() {
   local offset="$1" expected_executable="$2" expected_version="$3"
   say "waiting for the server to log that it is listening"
   wait_for_log "$offset" "Listening on" 120 || fail "no 'Listening on' in $service_log within 120s"
   say "server log: $(log_since "$offset" | grep -- 'Listening on' | tail -1)"
-  [[ "$(systemctl --user is-active "$unit")" == "active" ]] || fail "$unit is not active"
-  say "$unit is active"
+  service_is_running || fail "$unit is not running"
+  say "$unit is running"
   local executable
   executable="$(main_executable)"
   [[ "$executable" == "$(readlink -f "$expected_executable")" ]] \
