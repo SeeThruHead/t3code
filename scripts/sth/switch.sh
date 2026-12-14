@@ -1,23 +1,15 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-readonly tag="${1:?usage: scripts/sth/switch.sh <tag>   (an installed tag like v0.1.15-sth.1)}"
+readonly tag="${1:?usage: scripts/sth/switch.sh <tag>   (an installed tag like v0.1.16-sth.1)}"
 source "$(dirname "${BASH_SOURCE[0]}")/service.sh"
 
 readonly install_dir="$fork_home/versions/$tag"
 readonly fork_t3="$install_dir/t3"
 
-dropin_dir_holds_only_ours() {
-  [[ ! -e "$dropin_dir" ]] && return 0
-  [[ "$(ls -A "$dropin_dir")" == "" || "$(ls -A "$dropin_dir")" == "$(basename "$dropin")" ]]
-}
-
 check_install() {
   [[ -x "$fork_t3" && -f "$install_dir/.install-complete" ]] || fail "$install_dir is not a complete install"
-  [[ -f "$unit_file" ]] || fail "$unit_file is missing"
-  grep -q "^ExecStart=$official_runtimes/.*/t3 __service-launcher" "$unit_file" \
-    || fail "$unit_file no longer starts the official launcher; look before switching"
-  dropin_dir_holds_only_ours || fail "$dropin_dir holds drop-ins this script did not write"
+  check_service_unit
 }
 
 back_up_official_wrapper() {
@@ -29,17 +21,6 @@ back_up_official_wrapper() {
   mkdir -p "$(dirname "$wrapper_backup")"
   cp -p "$wrapper" "$wrapper_backup"
   say "saved the official wrapper to $wrapper_backup"
-}
-
-write_dropin() {
-  mkdir -p "$dropin_dir"
-  printf '%s\n' \
-    "# Written by scripts/sth/switch.sh in the T3 Code fork; scripts/sth/rollback.sh removes it." \
-    "[Service]" \
-    "Environment=T3CODE_LAN=true" \
-    "ExecStart=" \
-    "ExecStart=$fork_t3 serve" > "$dropin"
-  say "wrote $dropin (ExecStart=$fork_t3 serve, T3CODE_LAN=true)"
 }
 
 fork_wrapper() {
@@ -69,7 +50,7 @@ version="$(cat "$install_dir/.install-complete")"
 readonly version
 say "switching $unit and $wrapper to the fork $tag ($version)"
 back_up_official_wrapper
-write_dropin
+install_fork_service "$fork_t3"
 write_wrapper
 offset="$(log_size)"
 restart_service

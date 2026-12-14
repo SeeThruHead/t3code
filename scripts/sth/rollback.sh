@@ -18,17 +18,6 @@ exec '$official_t3' "\$@"
 EOF
 }
 
-remove_dropin() {
-  if [[ -f "$dropin" ]]; then
-    rm -f "$dropin"
-    say "removed $dropin"
-  else
-    say "no fork drop-in at $dropin"
-  fi
-  [[ -d "$dropin_dir" && -z "$(ls -A "$dropin_dir")" ]] && rmdir "$dropin_dir" && say "removed empty $dropin_dir"
-  return 0
-}
-
 restore_wrapper() {
   local source_note="the saved copy $wrapper_backup"
   [[ -f "$wrapper_backup" ]] || source_note="a fresh wrapper (no saved copy found)"
@@ -38,7 +27,7 @@ restore_wrapper() {
 
 [[ -x "$official_t3" ]] || fail "official runtime $official_t3 is missing; nothing to roll back to"
 say "rolling $unit and $wrapper back to the official runtime $official_version"
-remove_dropin
+remove_fork_service
 restore_wrapper
 offset="$(log_size)"
 restart_service
