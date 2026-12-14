@@ -28,9 +28,9 @@ back_up_official_plist() {
 }
 
 fork_plist() {
-  local fork_t3="$1"
+  local fork_executable="$1"
   local fork_tag
-  fork_tag="$(basename "$(dirname "$fork_t3")")"
+  fork_tag="$(basename "$(dirname "$fork_executable")")"
   cat <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -40,13 +40,13 @@ fork_plist() {
   <string>$unit</string>
   <key>ProgramArguments</key>
   <array>
-    <string>$fork_t3</string>
+    <string>$fork_executable</string>
     <string>serve</string>
   </array>
   <key>EnvironmentVariables</key>
   <dict>
     <key>PATH</key>
-    <string>/usr/bin:/bin:/usr/sbin:/sbin:$(dirname "$fork_t3"):/opt/homebrew/bin:/usr/local/bin</string>
+    <string>/usr/bin:/bin:/usr/sbin:/sbin:$(dirname "$fork_executable"):/opt/homebrew/bin:/usr/local/bin</string>
     <key>T3CODE_HOME</key>
     <string>$HOME/.t3</string>
     <key>T3CODE_LAN</key>
@@ -76,12 +76,12 @@ EOF
 }
 
 install_fork_service() {
-  local fork_t3="$1"
+  local fork_executable="$1"
   back_up_official_plist
-  fork_plist "$fork_t3" > "$plist.t3-fork-staged"
+  fork_plist "$fork_executable" > "$plist.t3-fork-staged"
   plutil -lint -s "$plist.t3-fork-staged" || fail "the fork plist does not parse"
   mv "$plist.t3-fork-staged" "$plist"
-  say "wrote $plist ($fork_t3 serve, T3CODE_LAN=true)"
+  say "wrote $plist ($fork_executable serve, T3CODE_LAN=true)"
 }
 
 remove_fork_service() {

@@ -18,15 +18,15 @@ check_service_unit() {
 }
 
 install_fork_service() {
-  local fork_t3="$1"
+  local fork_executable="$1"
   mkdir -p "$dropin_dir"
   printf '%s\n' \
     "# Written by scripts/sth/switch.sh in the T3 Code fork; scripts/sth/rollback.sh removes it." \
     "[Service]" \
     "Environment=T3CODE_LAN=true" \
     "ExecStart=" \
-    "ExecStart=$fork_t3 serve" > "$dropin"
-  say "wrote $dropin (ExecStart=$fork_t3 serve, T3CODE_LAN=true)"
+    "ExecStart=$fork_executable serve" > "$dropin"
+  say "wrote $dropin (ExecStart=$fork_executable serve, T3CODE_LAN=true)"
 }
 
 remove_fork_service() {
