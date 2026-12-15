@@ -1281,7 +1281,7 @@ function idleSendCanQueue(send: IdleSend): boolean {
     return false;
   }
   if (send.providerThread?.providerInstanceId !== send.providerInstanceId) return false;
-  if (send.projection.runs.length === 0) return false;
+  if (latestExecutedRun(send.projection.runs)?.status !== "completed") return false;
   return !send.projection.runs.some(
     (run) =>
       run.status === "queued" && run.queueHeld === true && !send.releasedHeldRuns.includes(run),
@@ -3025,12 +3025,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     readonly providerThreadId: ProviderThreadId;
   }) {
     const needsOwnTurn = ({ message }: QueuedMessageRun) =>
-      (
-        input.adapter.needsOwnTurn?.({
-          text: message.text,
-          providerThreadId: input.providerThreadId,
-        }) ?? Effect.succeed(false)
-      ).pipe(Effect.orElseSucceed(() => false));
+      input.adapter.needsOwnTurn?.({
+        text: message.text,
+        providerThreadId: input.providerThreadId,
+      }) ?? Effect.succeed(false);
     if (!sharesQueuedTurn(input.leading)) return [];
     if (yield* needsOwnTurn(input.leading)) return [];
     const joinable = Arr.takeWhile(
@@ -9564,7 +9562,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (
       shouldQueue &&
       // A steer whose run ended keeps the thread's selection, as it did before it queued.
-      queueBehindRun !== steerFollowUpSource &&
+      (steerFollowUpSource === undefined || queueBehindRun !== steerFollowUpSource) &&
       steerWhenReadyRunId === undefined &&
       command.modelSelection === undefined &&
       queuedRunStop === undefined &&
@@ -20040,7 +20038,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                     endedRunId: run.id,
                     ...(run.status === "failed" ? { failedRunId: run.id } : {}),
                   };
-                  yield* turnStartsWaitForQuiet
+                  yield* turnStartsWaitForQuiet && run.status === "completed"
                     ? startQueuedTurnWhenQuiet(threadId, endedRun)
                     : startNextQueuedRun(threadId, endedRun);
                 }),
