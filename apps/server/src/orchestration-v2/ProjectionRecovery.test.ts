@@ -140,7 +140,7 @@ const createRun = Effect.fn(function* (
 });
 
 it.effect.each(["startup", "shutdown"] as const)(
-  "%s cancels queued buffered wakes and holds durable messages",
+  "%s cancels queued buffered wakes and leaves durable messages on an idle thread to start",
   (trigger) =>
     Effect.gen(function* () {
       const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -209,9 +209,12 @@ it.effect.each(["startup", "shutdown"] as const)(
       for (const threadId of durableThreads) {
         const projection = yield* projections.getThreadProjection(threadId);
         assert.equal(projection.runs[0]?.status, "queued");
-        assert.isTrue(projection.runs[0]?.queueHeld);
+        assert.notEqual(projection.runs[0]?.queueHeld, true);
       }
-      assert.deepEqual(yield* projections.getRecoveryThreadIds("runtime"), []);
+      assert.deepEqual(
+        new Set(yield* projections.getRecoveryThreadIds("queued-runs")),
+        new Set(durableThreads),
+      );
     }).pipe(Effect.provide(layerRecoveryTest)),
 );
 

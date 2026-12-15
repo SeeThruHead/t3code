@@ -2,13 +2,11 @@ import { WORKSPACE_MISSING_ERROR_CODE, missingWorkspaceMessage } from "@t3tools/
 import { classifyCodexManagedError } from "../provider/CodexManagedErrors.ts";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
-import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
 import {
   CommandId,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   findProviderHandoffAtRewindBoundary,
   latestProviderTurnForAttempt,
-  withMessageSenderNote,
   type CheckpointId,
   type MessageId,
   type OrchestrationV2DomainEvent,
@@ -84,6 +82,7 @@ import {
   withInlineContext,
 } from "./ContextHandoffDelivery.ts";
 import { isProviderCommand, outputInstructions } from "./runOutput.ts";
+import { expandedPromptLength, providerPromptText } from "./batchedPrompt.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -195,9 +194,18 @@ function nextProviderTurnOrdinal(
   return Math.max(0, ...turns.map((turn) => turn.ordinal)) + 1 + unstored;
 }
 
+function promptJoinedAnotherRun(
+  prompt: Extract<OrchestrationV2TurnItem, { readonly type: "user_message" }>,
+  run: Pick<OrchestrationV2Run, "id">,
+): boolean {
+  if (prompt.inputIntent === "promoted_queued_to_steer") return true;
+  return prompt.inputIntent === "queued_turn" && prompt.runId !== run.id;
+}
+
 /**
  * The run whose ready end checkpoint is still the baseline before `run`: the last run, when every
- * run since is a queued message steered into it while it ran, after anything that message did.
+ * run since is a queued message steered into it while it ran, after anything that message did, or
+ * sent in its turn with its own message.
  */
 export const findBaselineSourceOrdinal = Effect.fn("findBaselineSourceOrdinal")(function* (
   runs: ReadonlyArray<OrchestrationV2Run>,
@@ -216,7 +224,7 @@ export const findBaselineSourceOrdinal = Effect.fn("findBaselineSourceOrdinal")(
       previous.status === "cancelled" && previous.checkpointId === null
         ? yield* readPrompt(previous.userMessageId)
         : null;
-    if (prompt?.type === "user_message" && prompt.inputIntent === "promoted_queued_to_steer") {
+    if (prompt?.type === "user_message" && promptJoinedAnotherRun(prompt, previous)) {
       owners.push(prompt.runId);
       continue;
     }
@@ -1139,6 +1147,18 @@ export const layer: Layer.Layer<
           ? projection.messages.find((source) => source.id === resumeSource.userMessageId)
           : undefined;
       const providerMessage = unsentResumeMessage ?? message;
+      const joinedMessageIds = (resumeSource ?? run).joinedMessageIds ?? [];
+      const joinedMessages = joinedMessageIds.flatMap((messageId) =>
+        projection.messages.filter((candidate) => candidate.id === messageId),
+      );
+      if (joinedMessages.length !== joinedMessageIds.length) {
+        return yield* new ProviderTurnStartError({
+          runId,
+          cause: `Run ${runId} is missing a queued message that joined its turn.`,
+        });
+      }
+      const promptMessages = [providerMessage, ...joinedMessages];
+      const promptAttachments = promptMessages.flatMap((source) => source.attachments);
       const settleStartFailure = Effect.fn("ProviderTurnStartService.settleStartFailure")(
         function* (failed: {
           readonly signal: string;
@@ -1170,10 +1190,7 @@ export const layer: Layer.Layer<
           });
         },
       );
-      if (
-        expandAssistantCitationsForProvider(providerMessage.text).length >
-        PROVIDER_SEND_TURN_MAX_INPUT_CHARS
-      ) {
+      if (expandedPromptLength(promptMessages) > PROVIDER_SEND_TURN_MAX_INPUT_CHARS) {
         yield* writeBeforeStart({
           run,
           rootNode,
@@ -1739,13 +1756,7 @@ export const layer: Layer.Layer<
       });
       let effectiveHandoffs = handoffs;
       let resumeFellBack = false;
-      const messageText = withMessageSenderNote(
-        providerMessage,
-        projectComposerContextForProvider({
-          text: providerMessage.text,
-          records: providerMessage.context?.records ?? [],
-        }),
-      );
+      const messageText = providerPromptText(promptMessages);
       const slashCommand = isSlashCommandMessage(providerMessage);
       const goalDriver =
         session.driver === "codex" ||
@@ -1959,7 +1970,7 @@ export const layer: Layer.Layer<
               tokenCap,
               modelContextWindow,
               userText: restartNote === "" ? userText : `${restartNote}\n\n${userText}`,
-              attachments: providerMessage.attachments,
+              attachments: promptAttachments,
               providerThread: budgetProviderThread,
               nativeContextEstimate:
                 budgetProviderThread.contextUsage?.usedTokens === undefined
@@ -3298,7 +3309,7 @@ export const layer: Layer.Layer<
         message: {
           messageId: message.id,
           text: userText,
-          attachments: providerMessage.attachments,
+          attachments: promptAttachments,
           createdBy: message.createdBy,
           creationSource: message.creationSource,
           ...(message.scheduledTaskId === undefined

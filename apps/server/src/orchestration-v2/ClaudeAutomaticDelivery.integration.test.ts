@@ -902,44 +902,15 @@ it.effect.each(["Claude cancels it twice", "the Claude process exits"] as const)
           yield* Fiber.join(nextStarting);
           yield* worker.drain();
           yield* Fiber.join(nextRunning);
-          // The older message runs first; the steer waits right behind it on its own model.
-          const behind = yield* queued;
-          assert.deepEqual(
-            behind.map((run) => run.userMessageId),
-            [steerId, MessageId.make("after")],
-          );
-          assert.deepEqual(behind[0]?.modelSelection, modelSelection);
-          assert.include(offeredText(offers[2]), "Message before");
-          // Promoted into that run, Claude drops it again; it is queued again, then reaches Claude.
-          const before = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
-            (run) => run.userMessageId === MessageId.make("before"),
-          )!;
-          yield* orchestrator.dispatch({
-            type: "queued-message.promote-to-steer",
-            commandId: CommandId.make("promote"),
-            threadId,
-            queuedRunId: behind[0]!.id,
-            targetRunId: before.id,
-          });
-          yield* worker.drain();
-          assert.equal(offers[3]?.priority, "next");
-          const beforeEnded = yield* settled(before.id, "completed");
-          const steerStarting = yield* watch(
-            (event) =>
-              event.type === "run.updated" &&
-              event.payload.userMessageId === steerId &&
-              event.payload.status === "starting",
-          );
-          yield* answer(offers[2]!);
-          yield* cancel(offers[3]!);
-          yield* Fiber.join(beforeEnded);
-          yield* worker.drain();
-          yield* Fiber.join(steerStarting);
-          yield* worker.drain();
+          // The older message and the requeued steer share one turn; the follow-up waits on its own model.
           assert.deepEqual(yield* queuedOrder, [[MessageId.make("after"), false]]);
-          assert.equal(offers.length, 5);
-          assert.equal(offers[4]?.priority, undefined);
-          assert.include(offeredText(offers[4]), "Message steer");
+          assert.equal(offers.length, 3);
+          assert.include(offeredText(offers[2]), "Message before");
+          assert.include(offeredText(offers[2]), "Message steer");
+          assert.isBelow(
+            offeredText(offers[2]).indexOf("Message before"),
+            offeredText(offers[2]).indexOf("Message steer"),
+          );
           return;
         }
 
