@@ -1,4 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
+import { ProviderInstanceId } from "@t3tools/contracts";
 import * as Duration from "effect/Duration";
 
 import { Provider, Story, Thread } from "../Story.ts";
@@ -108,6 +109,38 @@ describe("Spec: Turn Start Debounce", () => {
       Story.advance("500 millis"),
       Story.turnStarts(t1, "one"),
       Story.emit(Provider.turnCompleted(t1)),
+    );
+  });
+
+  it.effect("holds the queue at once when a turn fails, so a message sent after runs", () => {
+    const t1 = Thread.ref("debounce-after-failure");
+    return story(
+      Story.runningTurn(t1, "first"),
+      Story.when(Thread.queue(t1, "queued")),
+      Story.emit(Provider.turnFailed(t1, { message: "HTTP 502" })),
+      Story.runs(t1, ["failed", "queued:held"]),
+
+      Story.advance("100 millis"),
+      Story.when(Thread.send(t1, "agent report", { createdBy: "agent", creationSource: "server" })),
+      Story.turnStarts(t1, "agent report"),
+      Story.runs(t1, ["failed", "queued:held", "running"]),
+      Story.emit(Provider.turnCompleted(t1)),
+    );
+  });
+
+  it.effect("runs a message that names no model on the model picked for the burst", () => {
+    const picked = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.5" };
+    const t1 = Thread.ref("debounce-burst-model");
+    return story(
+      Story.runningTurn(t1, "first"),
+      Story.emit(Provider.turnCompleted(t1)),
+
+      Story.when(Thread.send(t1, "one", { modelSelection: picked })),
+      Story.when(Thread.send(t1, "two")),
+      Story.runs(t1, ["completed", "queued", "queued"]),
+      Story.projection(t1, (p) => {
+        assert.deepEqual(p.runs[2]?.modelSelection, picked);
+      }),
     );
   });
 
