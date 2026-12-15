@@ -21,6 +21,7 @@ export type T3Plugin = {
   readonly SidebarThreadList?: ComponentType;
   readonly ChatHeaderStart?: ComponentType<PluginChatHeaderProps>;
   readonly foldMessage?: (input: PluginMessageFoldInput) => boolean | undefined;
+  readonly Page?: ComponentType;
 };
 
 export const definePlugin = (plugin: T3Plugin): T3Plugin => plugin;

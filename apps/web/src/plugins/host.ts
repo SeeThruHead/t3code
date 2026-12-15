@@ -21,3 +21,6 @@ export const pluginFoldsMessage = (
   installedPlugins
     .map((plugin) => plugin.foldMessage?.(input))
     .find((verdict) => verdict !== undefined);
+
+export const pluginPageNamed = (name: string): T3Plugin["Page"] =>
+  installedPlugins.find((plugin) => plugin.name === name)?.Page;
