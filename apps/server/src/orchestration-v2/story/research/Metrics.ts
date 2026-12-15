@@ -18,7 +18,7 @@ const latencyOf = (message: MessageOutcome) => {
   return first === undefined ? LOST : (first.at - message.sentAt) / 1000;
 };
 
-export const p95 = (values: ReadonlyArray<number>) => {
+const p95 = (values: ReadonlyArray<number>) => {
   if (values.length === 0) return 0;
   const sorted = values.toSorted((a, b) => a - b);
   return sorted[Math.max(0, Math.ceil(sorted.length * 0.95) - 1)] ?? 0;
