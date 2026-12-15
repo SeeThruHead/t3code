@@ -157,9 +157,11 @@ import {
 } from "./CheckpointRestoreSafety.ts";
 import { CheckpointServiceV2 } from "./CheckpointService.ts";
 import {
+  awaitsTurnStart,
   CanRememberProjectApproval,
   CommandPolicyV2,
   followUpOwnerRun,
+  isAgentSendThatJoinsTurns,
   goalCommandStopsActiveRun,
   isActiveRun,
   isNativeMaintenanceCommand,
@@ -245,7 +247,11 @@ import { makeInterruptResultTurnItem } from "./runInterruptResult.ts";
 import { BackgroundCompactions } from "./BackgroundCompactionService.ts";
 import { ProviderSessionManagerV2 } from "./ProviderSessionManager.ts";
 import { ProviderSwitchServiceV2 } from "./ProviderSwitchService.ts";
-import { isAutomaticCompletionRun, queuedRunsInDeliveryOrder } from "./QueuedRunOrder.ts";
+import {
+  isAutomaticCompletionMessage,
+  isAutomaticCompletionRun,
+  queuedRunsInDeliveryOrder,
+} from "./QueuedRunOrder.ts";
 import { expandedPromptLength } from "./batchedPrompt.ts";
 import { isSlashCommandMessage } from "./ContextHandoffDelivery.ts";
 import { isRuntimePolicyAboveCeilingError, RuntimePolicyV2 } from "./RuntimePolicy.ts";
@@ -1280,6 +1286,39 @@ type StoppedRunQueue = {
   readonly stoppedRuns: ReadonlyArray<OrchestrationV2Run>;
   readonly held: OrchestrationV2Run;
 };
+
+function queuedSendsAmong(
+  runs: ReadonlyArray<OrchestrationV2Run>,
+  messagesById: ReadonlyMap<MessageId, OrchestrationV2ConversationMessage>,
+): ReadonlyArray<QueuedMessageRun> {
+  return runs.flatMap((run) => {
+    const message = messagesById.get(run.userMessageId);
+    if (message === undefined || isAutomaticCompletionMessage(message)) return [];
+    return [{ run, message }];
+  });
+}
+
+function sendingThread(
+  message: Pick<OrchestrationV2ConversationMessage, "senderThreadId" | "linkedSender">,
+): string | undefined {
+  if (message.linkedSender === undefined) return message.senderThreadId;
+  return `${message.linkedSender.environmentId}/${message.linkedSender.threadId}`;
+}
+
+function waitedPastSteerWindow({ run }: QueuedMessageRun, now: DateTime.Utc): boolean {
+  if (run.steerWhenReadyRunId !== undefined) return false;
+  const waitedMs = DateTime.toEpochMillis(now) - DateTime.toEpochMillis(run.requestedAt);
+  return waitedMs >= QUEUED_TURN_STEER_WINDOW_MS;
+}
+
+function sentEarlierBySame(
+  command: MessageDispatchCommand,
+  { run, message }: QueuedMessageRun,
+): boolean {
+  if (run.explicitQueue === true) return false;
+  if (message.createdBy !== "agent") return false;
+  return sendingThread(message) === sendingThread(command);
+}
 
 function queuedWhileRunStopped(stopped: OrchestrationV2Run, queued: OrchestrationV2Run): boolean {
   if (stopped.ordinal >= queued.ordinal) return false;
@@ -7740,6 +7779,31 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
   });
 
+  const runAnAgentSendCanWaitToSteer = Effect.fn("Orchestrator.runAnAgentSendCanWaitToSteer")(
+    function* (
+      command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
+      projection: Pick<OrchestrationV2ThreadProjection, "runs" | "providerTurns">,
+    ) {
+      if (!isAgentSendThatJoinsTurns(command)) return undefined;
+      const startingRun = projection.runs.findLast(isActiveRun);
+      if (startingRun === undefined || !awaitsTurnStart(projection, startingRun)) return undefined;
+      const startingMessages = yield* projectionStore
+        .getMessagesById(command.threadId, [startingRun.userMessageId])
+        .pipe(mapDispatchError(command));
+      const startingMessage = startingMessages.get(startingRun.userMessageId);
+      if (startingMessage === undefined || isNativeMaintenanceCommand(startingMessage)) {
+        return undefined;
+      }
+      const capabilities = yield* providerAdapters.get(startingRun.providerInstanceId).pipe(
+        Effect.flatMap((adapter) => adapter.getCapabilities()),
+        Effect.option,
+      );
+      return Option.exists(capabilities, (provider) => provider.turns.supportsActiveSteering)
+        ? startingRun
+        : undefined;
+    },
+  );
+
   const dismissPendingSecretRequests = Effect.fn("Orchestrator.dismissPendingSecretRequests")(
     function* (input: {
       readonly command: Extract<
@@ -9031,6 +9095,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       goalCommand === null
         ? resolveMessageDispatch(projection, command)
         : resolveMessageDispatchIntent(projection, command.dispatchMode, command.deliveryIntent);
+    if (dispatchMode.type === "queue_after_active") {
+      const startingRun = yield* runAnAgentSendCanWaitToSteer(command, projection);
+      dispatchMode =
+        startingRun === undefined
+          ? dispatchMode
+          : { type: "steer_active", targetRunId: startingRun.id };
+    }
     if (dispatchMode.type === "steer_active" || dispatchMode.type === "restart_active") {
       const targetRunId = dispatchMode.targetRunId;
       const target = projection.runs.find((run) => run.id === targetRunId);
@@ -9074,43 +9145,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       command.createdBy === "agent" &&
       (dispatchMode.type === "steer_active" || dispatchMode.type === "restart_active")
     ) {
+      const targetRunId = dispatchMode.targetRunId;
       const pendingRuns = projection.runs.filter(
-        (run) => run.status === "queued" && run.queueHeld !== true,
+        (run) =>
+          run.status === "queued" &&
+          run.queueHeld !== true &&
+          run.steerWhenReadyRunId !== targetRunId,
       );
-      const now = DateTime.toEpochMillis(yield* DateTime.now);
-      const queuedRuns = pendingRuns.filter((run) => run.explicitQueue !== true);
-      if (
-        pendingRuns.some(
-          (run) =>
-            run.steerWhenReadyRunId === undefined &&
-            now - DateTime.toEpochMillis(run.requestedAt) >= QUEUED_TURN_STEER_WINDOW_MS,
-        )
-      ) {
-        dispatchMode = { type: "queue_after_active" };
-      } else if (queuedRuns.length > 0) {
-        const queuedMessages = yield* projectionStore
+      if (pendingRuns.length > 0) {
+        const pendingMessages = yield* projectionStore
           .getMessagesById(
             command.threadId,
-            queuedRuns.map((run) => run.userMessageId),
+            pendingRuns.map((run) => run.userMessageId),
           )
           .pipe(mapDispatchError(command));
-        if (
-          [...queuedMessages.values()].some((message) => {
-            if (message.createdBy !== "agent") return false;
-            if (command.linkedSender !== undefined) {
-              return (
-                message.linkedSender?.environmentId === command.linkedSender.environmentId &&
-                message.linkedSender.threadId === command.linkedSender.threadId
-              );
-            }
-            return (
-              message.linkedSender === undefined &&
-              message.senderThreadId === command.senderThreadId
-            );
-          })
-        ) {
-          dispatchMode = { type: "queue_after_active" };
-        }
+        const pendingSends = queuedSendsAmong(pendingRuns, pendingMessages);
+        const now = yield* DateTime.now;
+        const mustQueue = pendingSends.some(
+          (pending) => waitedPastSteerWindow(pending, now) || sentEarlierBySame(command, pending),
+        );
+        if (mustQueue) dispatchMode = { type: "queue_after_active" };
       }
     }
     // An explicit restart that Stop reached has only its start left, so it
@@ -19734,6 +19788,110 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     );
   };
 
+  const queuedMessageNeedsOwnTurn = (
+    target: OrchestrationV2Run,
+    message: OrchestrationV2ConversationMessage,
+  ) =>
+    providerAdapters.get(target.providerInstanceId).pipe(
+      Effect.flatMap(
+        (adapter) =>
+          (target.providerThreadId === null
+            ? undefined
+            : adapter.needsOwnTurn?.({
+                text: message.text,
+                providerThreadId: target.providerThreadId,
+              })) ?? Effect.succeed(false),
+      ),
+      Effect.orElseSucceed(() => false),
+    );
+
+  const agentBacklogThatCanSteer = Effect.fn("Orchestrator.agentBacklogThatCanSteer")(function* (
+    target: OrchestrationV2Run,
+    backlog: ReadonlyArray<{
+      readonly run: OrchestrationV2Run;
+      readonly message: OrchestrationV2ConversationMessage;
+    }>,
+  ) {
+    const selection = yield* Effect.reduce(
+      backlog,
+      () => ({
+        steerable: [] as ReadonlyArray<OrchestrationV2Run>,
+        sendersWaiting: new Set<string | undefined>(),
+      }),
+      (selected, { run, message }) => {
+        if (selected.sendersWaiting.has(sendingThread(message))) return Effect.succeed(selected);
+        return queuedRunNeedsOwnTurn(target, run, message).pipe(
+          Effect.map((needsOwnTurn) =>
+            needsOwnTurn
+              ? {
+                  ...selected,
+                  sendersWaiting: new Set([...selected.sendersWaiting, sendingThread(message)]),
+                }
+              : { ...selected, steerable: [...selected.steerable, run] },
+          ),
+        );
+      },
+    );
+    return selection.steerable.filter((run) => run.steerWhenReadyRunId !== target.id);
+  });
+
+  const queuedRunNeedsOwnTurn = (
+    target: OrchestrationV2Run,
+    run: OrchestrationV2Run,
+    message: OrchestrationV2ConversationMessage,
+  ) => {
+    if (run.freshContext === true || run.outputSchema !== undefined) return Effect.succeed(true);
+    if (isSlashCommand(message) || isNativeMaintenanceCommand(message)) {
+      return Effect.succeed(true);
+    }
+    return queuedMessageNeedsOwnTurn(target, message);
+  };
+
+  const steerQueuedAgentBacklog = Effect.fn("Orchestrator.steerQueuedAgentBacklog")(
+    function* (command: Extract<DispatchCommand, { readonly type: "message.dispatch" }>) {
+      if (!isAgentSendThatJoinsTurns(command)) return;
+      const { runs } = yield* projectionStore.getThreadRecords(command.threadId, ["runs"], {
+        runStatuses: ["queued", "preparing", "starting", "running", "waiting"],
+      });
+      const target = runs.findLast(isActiveRun);
+      if (target === undefined || target.status === "waiting") return;
+      const queuedRuns = runs.filter((run) => run.status === "queued" && run.queueHeld !== true);
+      const messagesById = yield* projectionStore.getMessagesById(
+        command.threadId,
+        queuedRuns.map((run) => run.userMessageId),
+      );
+      const messages = [...messagesById.values()];
+      const backlog = queuedRunsInDeliveryOrder({ runs: queuedRuns, messages }).flatMap((run) =>
+        joinsAgentBacklog(run, messagesById.get(run.userMessageId)),
+      );
+      const steerable = yield* agentBacklogThatCanSteer(target, backlog);
+      yield* Effect.forEach(
+        steerable,
+        (run) =>
+          dispatchWithReceiptEffect({
+            type: "queued-message.promote-to-steer",
+            commandId: CommandId.make(`command:steer-backlog:${run.id}:${command.commandId}`),
+            threadId: command.threadId,
+            queuedRunId: run.id,
+            targetRunId: target.id,
+          }),
+        { discard: true },
+      );
+    },
+    Effect.catchCause((cause) =>
+      Effect.logWarning("Failed to steer an agent's queued backlog", { cause }),
+    ),
+  );
+
+  const joinsAgentBacklog = (
+    run: OrchestrationV2Run,
+    message: OrchestrationV2ConversationMessage | undefined,
+  ) => {
+    if (message === undefined || message.createdBy !== "agent") return [];
+    if (run.explicitQueue === true || isAutomaticCompletionMessage(message)) return [];
+    return [{ run, message }];
+  };
+
   // Follow-up intake and Stop serialize on the parent before taking the child lock.
   const withSubagentParentLock = <A, E, R>(threadId: ThreadId, dispatch: Effect.Effect<A, E, R>) =>
     appOwnedSubagentParentThreadId(threadId).pipe(
@@ -19762,7 +19920,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     const dispatch = threadDispatch.withLock(
       commandThreadId(command),
-      dispatchWithReceiptEffect(command),
+      command.type === "message.dispatch"
+        ? steerQueuedAgentBacklog(command).pipe(Effect.andThen(dispatchWithReceiptEffect(command)))
+        : dispatchWithReceiptEffect(command),
     );
     if (command.type === "thread.create" && command.importedNativeThread !== undefined) {
       // Separate app thread locks cannot serialize the check and write of a shared provider ID.
