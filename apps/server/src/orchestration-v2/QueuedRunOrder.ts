@@ -22,8 +22,14 @@ export function isAutomaticCompletionRun(
   run: OrchestrationV2Run,
 ): boolean {
   return projection.messages.some(
-    (message) => message.id === run.userMessageId && queueLane(message) !== "message",
+    (message) => message.id === run.userMessageId && isAutomaticCompletionMessage(message),
   );
+}
+
+export function isAutomaticCompletionMessage(
+  message: Pick<OrchestrationV2ConversationMessage, "delegatedCompletion" | "notification">,
+): boolean {
+  return queueLane(message) !== "message";
 }
 
 export function queuedRunsInDeliveryOrder(

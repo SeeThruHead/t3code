@@ -1,6 +1,7 @@
 import {
   type ChatAttachment,
   CommandId,
+  latestProviderTurnForAttempt,
   type OrchestrationV2Command,
   OrchestrationV2ProviderCapabilities,
   type OrchestrationV2GoalCommand,
@@ -152,6 +153,25 @@ export function isActiveRun(run: OrchestrationV2Run): boolean {
     run.status === "running" ||
     run.status === "waiting"
   );
+}
+
+export function awaitsTurnStart(
+  projection: Pick<OrchestrationV2ThreadProjection, "providerTurns">,
+  run: OrchestrationV2Run,
+): boolean {
+  if (run.status === "waiting") return false;
+  const turn = latestProviderTurnForAttempt(projection.providerTurns, run.activeAttemptId);
+  return turn === undefined || turn.status === "pending";
+}
+
+export function isAgentSendThatJoinsTurns(
+  command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
+): boolean {
+  if (command.deliveryIntent !== "auto" || command.createdBy !== "agent") return false;
+  if (command.freshContext === true || command.outputSchema !== undefined) return false;
+  if (command.notification !== undefined || command.delegatedCompletion !== undefined) return false;
+  if (command.steerFollowUpOfRunId !== undefined) return false;
+  return !isSlashCommand(command);
 }
 
 /**
