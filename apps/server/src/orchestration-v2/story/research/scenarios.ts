@@ -85,6 +85,21 @@ export const evaluation: ReadonlyArray<Scenario> = [
     sends: [opening, ...every({ from: "user", start: 30, gap: 40, count: 6 })],
     endAt: 3600,
   },
+  {
+    name: "message-during-turn-start",
+    firstTurn: { seconds: 180, toolEverySeconds: 15 },
+    laterTurns: { seconds: 60, toolEverySeconds: 15 },
+    captureSeconds: 1,
+    steer: "accept",
+    sends: [
+      { at: 0, from: "agent-a" },
+      { at: 1, from: "user" },
+      { at: 1.5, from: "user" },
+      { at: 90, from: "agent-a" },
+      { at: 91, from: "user" },
+    ],
+    endAt: 3600,
+  },
 ];
 
 export const heldOut: ReadonlyArray<Scenario> = [
