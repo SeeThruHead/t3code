@@ -44,6 +44,7 @@ const ROOT_CHECKPOINT_SCOPE_NAME = "root";
 const BASELINE_CAPTURE_BUDGET = "5 seconds";
 // Git processes are already capped server-wide; this keeps one thread from taking every slot.
 const REPOSITORY_SCOPE_CONCURRENCY = 6;
+const SLOW_FOLDER_PROBE_INTERVAL_MS = 10 * 60 * 1000;
 
 export class CheckpointRootScopePrepareError extends Schema.TaggedError<CheckpointRootScopePrepareError>()(
   "CheckpointRootScopePrepareError",
@@ -412,6 +413,25 @@ export const layer: Layer.Layer<
       Effect.sync(() => {
         lastCaptures.set(cwd, { count: (lastCaptures.get(cwd)?.count ?? 0) + 1, timedOut });
       });
+    const slowFolderProbes = new Map<string, number>();
+    const skipSlowFolderCapture = Effect.fnUntraced(function* (cwd: string) {
+      const timeouts = yield* Cache.getOption(captureTimeouts, cwd);
+      if (Option.isNone(timeouts) || timeouts.value < 2) return false;
+      const now = yield* Clock.currentTimeMillis;
+      const lastProbe = slowFolderProbes.get(cwd);
+      if (lastProbe !== undefined && now - lastProbe < SLOW_FOLDER_PROBE_INTERVAL_MS) return true;
+      slowFolderProbes.set(cwd, now);
+      return false;
+    });
+    const skipCapture = Effect.fnUntraced(function* (input: {
+      readonly cwd: string;
+      readonly snapshotsHead: boolean;
+      readonly skipRepeatedCapture: boolean;
+    }) {
+      if (input.skipRepeatedCapture) return true;
+      if (input.snapshotsHead) return false;
+      return yield* skipSlowFolderCapture(input.cwd);
+    });
     const capturesSoFar = (cwd: string) => lastCaptures.get(cwd)?.count ?? 0;
     const withCaptureLock = Effect.fn("CheckpointService.withCaptureLock")(function* <A, E, R>(
       cwd: string,
@@ -792,9 +812,14 @@ export const layer: Layer.Layer<
                     head: input.cleanHead,
                   })
                   .pipe(Effect.as({ status: "ready" as const }));
-          const captured: Captured = skipRepeatedCapture
+          const skipped = yield* skipCapture({
+            cwd: input.scope.cwd,
+            snapshotsHead: input.cleanHead !== undefined,
+            skipRepeatedCapture,
+          });
+          const captured: Captured = skipped
             ? yield* Effect.logWarning(
-                "orchestration V2 checkpoint capture skipped after a capture timed out in its folder",
+                "orchestration V2 checkpoint capture skipped after captures timed out in its folder",
                 { scopeId: input.scope.id, checkpointRef },
               ).pipe(Effect.as({ status: "error" as const }))
             : yield* snapshot.pipe(

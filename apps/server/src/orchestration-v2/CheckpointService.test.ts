@@ -190,6 +190,70 @@ it.effect("a failed background preparation can retry only after a checkpoint suc
 );
 
 it.effect(
+  "stops capturing a folder whose captures keep timing out and probes it every ten minutes",
+  () =>
+    Effect.gen(function* () {
+      const scope = scopeFor("slow-folder", "/repo/slow");
+      const attempts = yield* Ref.make(0);
+      const layerTest = CheckpointService.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            layerNoTrackedFolders,
+            checkpointStoreTestLayer({
+              isGitRepository: () => Effect.succeed(true),
+              resolveCleanHead: () => Effect.succeed(null),
+              captureCheckpoint: () =>
+                Ref.update(attempts, (count) => count + 1).pipe(
+                  Effect.andThen(
+                    Effect.fail(
+                      new VcsProcessTimeoutError({
+                        operation: "test.capture",
+                        command: "git",
+                        cwd: "/repo/slow",
+                        timeoutMs: 30000,
+                      }),
+                    ),
+                  ),
+                ),
+            }),
+          ),
+        ),
+        Layer.provideMerge(NodeCrypto.layer),
+      );
+
+      yield* Effect.gen(function* () {
+        const checkpoints = yield* CheckpointService.CheckpointServiceV2;
+        const captureTurn = (ordinalWithinScope: number) =>
+          checkpoints.capture({
+            scope,
+            runId: RunId.make(`run:slow-folder:${ordinalWithinScope}`),
+            nodeId: NodeId.make(`node:slow-folder:${ordinalWithinScope}`),
+            ordinalWithinScope,
+            appRunOrdinal: ordinalWithinScope,
+            capturedAt: scope.createdAt,
+          });
+
+        yield* captureTurn(1);
+        yield* captureTurn(2);
+        assert.strictEqual(yield* Ref.get(attempts), 2);
+
+        const probe = yield* captureTurn(3);
+        assert.strictEqual(yield* Ref.get(attempts), 3);
+        assert.strictEqual(probe.status, "error");
+
+        const skipped = yield* captureTurn(4);
+        assert.strictEqual(yield* Ref.get(attempts), 3);
+        assert.strictEqual(skipped.status, "error");
+
+        yield* TestClock.adjust("10 minutes");
+        yield* captureTurn(5);
+        assert.strictEqual(yield* Ref.get(attempts), 4);
+      }).pipe(Effect.provide(layerTest));
+    }),
+);
+
+it.effect(
   "bounds a slow baseline snapshot but waits for an in-flight capture of the same ref",
   () =>
     Effect.gen(function* () {
