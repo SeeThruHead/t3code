@@ -1319,11 +1319,13 @@ function joinsQueuedTurn(
   };
 }
 
-function queuedRunsAfter(
+function unheldQueuedRunsAfter(
   projection: Pick<OrchestrationV2ThreadProjection, "runs" | "messages">,
   leadingRun: OrchestrationV2Run,
 ): ReadonlyArray<WaitingQueuedRun> {
-  const deliveryOrder = queuedRunsInDeliveryOrder(projection);
+  const deliveryOrder = queuedRunsInDeliveryOrder(projection).filter(
+    (run) => run.queueHeld !== true,
+  );
   const leadingIndex = deliveryOrder.findIndex((run) => run.id === leadingRun.id);
   if (leadingIndex === -1) return [];
   return deliveryOrder.slice(leadingIndex + 1).map((run) => ({
@@ -3032,7 +3034,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (!sharesQueuedTurn(input.leading)) return [];
     if (yield* needsOwnTurn(input.leading)) return [];
     const joinable = Arr.takeWhile(
-      queuedRunsAfter(input.projection, input.leading.run),
+      unheldQueuedRunsAfter(input.projection, input.leading.run),
       joinsQueuedTurn(input.projection, input.leading.run),
     );
     const withOwnTurnNeeds = yield* Effect.forEach(joinable, (queued) =>
