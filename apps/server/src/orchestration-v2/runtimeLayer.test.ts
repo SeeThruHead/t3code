@@ -2044,7 +2044,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
             event.type === "run.updated" &&
             event.payload.threadId === threadId &&
             event.payload.id !== run.id &&
-            event.payload.status !== "queued",
+            event.payload.status === "starting",
         ),
         Stream.take(1),
         Stream.runCollect,

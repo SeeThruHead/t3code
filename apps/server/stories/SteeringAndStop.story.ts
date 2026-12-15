@@ -153,28 +153,176 @@ describe("Spec: Steering & Completion Races", () => {
     },
   );
 
-  it.effect("drains queued messages in FIFO order after each turn completes", () => {
-    const t1 = Thread.ref("fifo-queue");
+  it.effect("sends every message queued during a turn as one turn when it completes", () => {
+    const t1 = Thread.ref("batched-queue");
+    const sender = Thread.ref("batched-queue-sender");
     return story(
       Story.runningTurn(t1, "first"),
       Story.when(Thread.queue(t1, "second")),
+      Story.when(
+        Thread.queue(t1, "agent note", {
+          createdBy: "agent",
+          creationSource: "mcp",
+          senderThreadId: sender,
+        }),
+      ),
       Story.when(Thread.queue(t1, "third")),
-      Story.runs(t1, ["running", "queued", "queued"]),
+      Story.runs(t1, ["running", "queued", "queued", "queued"]),
 
       Story.emit(Provider.turnCompleted(t1)),
-      Story.turnStarts(t1, "second"),
-      Story.runs(t1, ["completed", "running", "queued"]),
+      Story.turnStarts(
+        t1,
+        [
+          "second",
+          `[T3 Code: the agent in T3 thread ${JSON.stringify(sender)} sent this message, not the user.]\n\nagent note`,
+          "third",
+        ].join("\n\n---\n\n"),
+      ),
+      Story.runs(t1, ["completed", "running", "cancelled", "cancelled"]),
 
       Story.emit(Provider.turnCompleted(t1)),
-      Story.turnStarts(t1, "third"),
-      Story.emit(Provider.turnCompleted(t1)),
-      Story.runs(t1, ["completed", "completed", "completed"]),
+      Story.runs(t1, ["completed", "completed", "cancelled", "cancelled"]),
       Story.projection(t1, (p) => {
+        const batchedRun = p.runs[1];
+        assert.isDefined(batchedRun);
+        const userMessages = p.messages.filter((m) => m.role === "user");
         assert.deepEqual(
-          p.messages.filter((m) => m.role === "user").map((m) => m.text),
-          ["first", "second", "third"],
+          userMessages.map((m) => [m.text, m.createdBy, m.senderThreadId ?? null]),
+          [
+            ["first", "user", null],
+            ["second", "user", null],
+            ["agent note", "agent", sender],
+            ["third", "user", null],
+          ],
         );
+        assert.deepEqual(
+          userMessages.slice(1).map((m) => m.runId),
+          [batchedRun.id, batchedRun.id, batchedRun.id],
+        );
+        assert.deepEqual(
+          p.visibleTurnItems.flatMap(({ item }) =>
+            item.type === "user_message" && item.runId === batchedRun.id
+              ? [[item.text, item.createdBy, item.senderThreadId ?? null]]
+              : [],
+          ),
+          [
+            ["second", "user", null],
+            ["agent note", "agent", sender],
+            ["third", "user", null],
+          ],
+        );
+        assert.isFalse(p.runs.some((run) => run.status === "queued"));
       }),
+    );
+  });
+
+  it.effect("sends a hundred messages queued during a turn as one turn in order", () => {
+    const t1 = Thread.ref("hundred-queued");
+    const sender = Thread.ref("hundred-queued-sender");
+    const queued = Array.from({ length: 100 }, (_, index) => ({
+      text: `queued ${index + 1}`,
+      fromAgent: index % 10 === 4,
+    }));
+    const providerText = (message: (typeof queued)[number]) =>
+      message.fromAgent
+        ? `[T3 Code: the agent in T3 thread ${JSON.stringify(sender)} sent this message, not the user.]\n\n${message.text}`
+        : message.text;
+    return story(
+      Story.runningTurn(t1, "first"),
+      ...queued.map((message) =>
+        Story.when(
+          Thread.queue(
+            t1,
+            message.text,
+            message.fromAgent
+              ? { createdBy: "agent", creationSource: "mcp", senderThreadId: sender }
+              : {},
+          ),
+        ),
+      ),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.turnStarts(t1, queued.map(providerText).join("\n\n---\n\n")),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.projection(t1, (p) => {
+        const batchedRun = p.runs.find((run) => run.status === "completed" && run.ordinal > 1);
+        assert.isDefined(batchedRun);
+        assert.deepEqual(
+          p.runs.map((run) => run.status),
+          ["completed", "completed", ...Array.from({ length: 99 }, () => "cancelled")],
+        );
+        const batchedPrompts = p.visibleTurnItems.flatMap(({ item }) =>
+          item.type === "user_message" && item.runId === batchedRun.id ? [item] : [],
+        );
+        assert.deepEqual(
+          batchedPrompts.map((item) => [item.text, item.senderThreadId ?? null]),
+          queued.map((message) => [message.text, message.fromAgent ? sender : null]),
+        );
+        const ordinals = batchedPrompts.map((item) => item.ordinal);
+        assert.deepEqual(
+          ordinals,
+          ordinals.toSorted((a, b) => a - b),
+        );
+        assert.equal(new Set(ordinals).size, ordinals.length);
+        assert.deepEqual(
+          p.visibleTurnItems.flatMap(({ item }) =>
+            item.type === "user_message" ? [item.text] : [],
+          ),
+          ["first", ...queued.map((message) => message.text)],
+        );
+        assert.isFalse(p.runs.some((run) => run.status === "queued"));
+      }),
+    );
+  });
+
+  it.effect(
+    "starts the queued messages that do not fit the provider's input as the next turn",
+    () => {
+      const t1 = Thread.ref("batch-input-limit");
+      const long = (label: string) => `${label} ${"x".repeat(50_000)}`;
+      return story(
+        Story.runningTurn(t1, "first"),
+        Story.when(Thread.queue(t1, long("one"))),
+        Story.when(Thread.queue(t1, long("two"))),
+        Story.when(Thread.queue(t1, long("three"))),
+        Story.when(Thread.queue(t1, "short")),
+
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.turnStarts(t1, [long("one"), long("two")].join("\n\n---\n\n")),
+        Story.runs(t1, ["completed", "running", "cancelled", "queued", "queued"]),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.turnStarts(t1, [long("three"), "short"].join("\n\n---\n\n")),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.runs(t1, ["completed", "completed", "cancelled", "completed", "cancelled"]),
+      );
+    },
+  );
+
+  it.effect("ends a batch at a queued message that needs its own turn and keeps the order", () => {
+    const ownTurnStory = Story.make({
+      name: "batch-stops-at-own-turn",
+      providers: {
+        codex: {
+          driver: "codex",
+          needsOwnTurn: ({ text }) => Effect.succeed(text.includes("$full-send")),
+        },
+      },
+    });
+    const t1 = Thread.ref("batch-own-turn");
+    return ownTurnStory(
+      Story.runningTurn(t1, "first"),
+      Story.when(Thread.queue(t1, "second")),
+      Story.when(Thread.queue(t1, "third")),
+      Story.when(Thread.queue(t1, "run $full-send now")),
+      Story.when(Thread.queue(t1, "fourth")),
+
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.turnStarts(t1, "second\n\n---\n\nthird"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.turnStarts(t1, "run $full-send now"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.turnStarts(t1, "fourth"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.runs(t1, ["completed", "completed", "cancelled", "completed", "completed"]),
     );
   });
 

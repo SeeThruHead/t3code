@@ -582,6 +582,7 @@ export const make = Effect.gen(function* () {
         });
       }
       runs = runs.filter((run) => !keptRuns.some((kept) => kept.id === run.id));
+      const restartCutARun = nonterminalRuns(projection).length > 0;
       const heldRuns = [
         ...retryableRuns,
         ...queuedRunsInDeliveryOrder({ runs: queuedRuns, messages: queuedMessages }),
@@ -591,6 +592,7 @@ export const make = Effect.gen(function* () {
           runs.push(run);
           continue;
         }
+        if (!restartCutARun) continue;
         if (run.queueHeld === true && retryableRuns.length === 0) continue;
         events.push({
           id: yield* allocateEventId(),

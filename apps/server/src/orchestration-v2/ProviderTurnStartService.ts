@@ -5,7 +5,6 @@ import {
 } from "../provider/CodexManagedErrors.ts";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
-import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
 import {
   CommandId,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
@@ -94,6 +93,7 @@ import {
   withInlineContext,
 } from "./ContextHandoffDelivery.ts";
 import { isProviderCommand, outputInstructions } from "./runOutput.ts";
+import { batchedPromptText, expandedPromptLength } from "./batchedPrompt.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { restartSteerPrompt } from "./restartSteerPrompt.ts";
@@ -209,9 +209,18 @@ function nextProviderTurnOrdinal(
   return Math.max(0, ...turns.map((turn) => turn.ordinal)) + 1 + unstored;
 }
 
+function promptJoinedAnotherRun(
+  prompt: Extract<OrchestrationV2TurnItem, { readonly type: "user_message" }>,
+  run: Pick<OrchestrationV2Run, "id">,
+): boolean {
+  if (prompt.inputIntent === "promoted_queued_to_steer") return true;
+  return prompt.inputIntent === "queued_turn" && prompt.runId !== run.id;
+}
+
 /**
  * The run whose ready end checkpoint is still the baseline before `run`: the last run, when every
- * run since is a queued message steered into it while it ran, after anything that message did.
+ * run since is a queued message steered into it while it ran, after anything that message did, or
+ * sent in its turn with its own message.
  */
 export const findBaselineSourceOrdinal = Effect.fn("findBaselineSourceOrdinal")(function* (
   runs: ReadonlyArray<OrchestrationV2Run>,
@@ -230,7 +239,7 @@ export const findBaselineSourceOrdinal = Effect.fn("findBaselineSourceOrdinal")(
       previous.status === "cancelled" && previous.checkpointId === null
         ? yield* readPrompt(previous.userMessageId)
         : null;
-    if (prompt?.type === "user_message" && prompt.inputIntent === "promoted_queued_to_steer") {
+    if (prompt?.type === "user_message" && promptJoinedAnotherRun(prompt, previous)) {
       owners.push(prompt.runId);
       continue;
     }
@@ -1168,6 +1177,17 @@ export const layer: Layer.Layer<
           ? projection.messages.find((source) => source.id === resumeSource.userMessageId)
           : undefined;
       const providerMessage = unsentResumeMessage ?? message;
+      const joinedMessageIds = (resumeSource ?? run).joinedMessageIds ?? [];
+      const joinedMessages = joinedMessageIds.flatMap((messageId) =>
+        projection.messages.filter((candidate) => candidate.id === messageId),
+      );
+      if (joinedMessages.length !== joinedMessageIds.length) {
+        return yield* new ProviderTurnStartError({
+          runId,
+          cause: `Run ${runId} is missing a queued message that joined its turn.`,
+        });
+      }
+      const promptMessages = [providerMessage, ...joinedMessages];
       const settleStartFailure = Effect.fn("ProviderTurnStartService.settleStartFailure")(
         function* (failed: {
           readonly signal: string;
@@ -1199,10 +1219,7 @@ export const layer: Layer.Layer<
           });
         },
       );
-      if (
-        expandAssistantCitationsForProvider(providerMessage.text).length >
-        PROVIDER_SEND_TURN_MAX_INPUT_CHARS
-      ) {
+      if (expandedPromptLength(promptMessages) > PROVIDER_SEND_TURN_MAX_INPUT_CHARS) {
         yield* writeBeforeStart({
           run,
           rootNode,
@@ -1827,22 +1844,32 @@ export const layer: Layer.Layer<
           (candidate) => candidate.runId === followUp.id && candidate.reason === "steering_restart",
         );
       const promptMessage = withMessageReferences(providerMessage, session, opensThread);
+      const joinedPromptMessages = joinedMessages.map((joined) =>
+        withMessageReferences(joined, session, false),
+      );
+      const promptTextByMessageId = new Map(
+        [promptMessage, ...joinedPromptMessages].map((sent) => [sent.id, sent.text]),
+      );
       // Keep the item ID in the handoff so the next turn knows the retry delivered it.
       const historyWithPromptReference = (items: ReadonlyArray<OrchestrationV2TurnItem>) =>
-        promptMessage.text === providerMessage.text
-          ? items
-          : items.map((item) =>
-              item.type === "user_message" && item.messageId === providerMessage.id
-                ? { ...item, text: promptMessage.text }
-                : item,
-            );
-      const { promptText, promptAttachments, carriedSteerMessageIds } = yield* restartSteerPrompt({
+        items.map((item) =>
+          item.type === "user_message"
+            ? { ...item, text: promptTextByMessageId.get(item.messageId) ?? item.text }
+            : item,
+        );
+      const leadingPrompt = yield* restartSteerPrompt({
         attempt,
         attempts: projection.attempts,
         providerMessage: promptMessage,
         manualResume,
         session,
       }).pipe(Effect.provideService(ProjectionStore.ProjectionStoreV2, projectionStore));
+      const { carriedSteerMessageIds } = leadingPrompt;
+      const promptText = batchedPromptText(leadingPrompt.promptText, joinedPromptMessages);
+      const promptAttachments = [
+        ...leadingPrompt.promptAttachments,
+        ...joinedPromptMessages.flatMap((joined) => joined.attachments),
+      ];
       // Part of the user text, so every way a turn starts carries it, after the user's own words.
       const userText =
         run.outputSchema === undefined || goalCommand || isProviderCommand(providerMessage)

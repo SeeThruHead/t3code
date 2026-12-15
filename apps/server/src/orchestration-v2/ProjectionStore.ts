@@ -7370,7 +7370,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               providerTurns,
             });
             const messageIds = [run, unsentSource].flatMap((source) =>
-              source === undefined ? [] : [source.userMessageId],
+              source === undefined
+                ? []
+                : [source.userMessageId, ...(source.joinedMessageIds ?? [])],
             );
             // Earlier slash command turns defer context too; isSlashCommandMessage narrows the match.
             const messages = yield* sql<PayloadRow>`

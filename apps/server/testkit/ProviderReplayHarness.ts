@@ -55,6 +55,8 @@ import * as ProviderTurnStartServiceTestkit from "./ProviderTurnStartFixtures.ts
 import * as RuntimeLayer from "../src/orchestration-v2/runtimeLayer.ts";
 import * as RuntimePolicy from "../src/orchestration-v2/RuntimePolicy.ts";
 import * as ThreadCommandExecutor from "../src/orchestration-v2/ThreadCommandExecutor.ts";
+import { TurnStartDebounce } from "../src/orchestration-v2/TurnStartDebounce.ts";
+import * as Duration from "effect/Duration";
 import * as CommandOutputRecorder from "./CommandOutputRecorder.ts";
 import {
   runOrchestratorV2Scenario,
@@ -203,6 +205,7 @@ export interface ProviderReplayLayerOptions {
   readonly continueThreadsAfterServerUpdate?: boolean;
   readonly threadGroupsEnabled?: boolean;
   readonly responseStreamingMode?: ResponseStreamingMode;
+  readonly turnStartDebounce?: Duration.Duration;
   /** Server settings over the harness defaults, such as to enable a provider instance. */
   readonly settings?: Parameters<typeof ServerSettings.layerTest>[0];
   /** Lets a test hold a projection read open to order concurrent dispatches. */
@@ -436,6 +439,7 @@ export function layerWithRegistry<Error>(
       ),
     ),
     Layer.provide(ProviderTurnStartServiceTestkit.layer),
+    Layer.provide(Layer.succeed(TurnStartDebounce, options.turnStartDebounce ?? Duration.zero)),
     Layer.provide(
       Layer.mergeAll(
         options.providerInstances === undefined
