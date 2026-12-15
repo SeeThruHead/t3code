@@ -100,14 +100,37 @@ const turnOf = (shape: TurnShape, startedAt: number, attemptId: string): ActiveT
   };
 };
 
+const WARM_UP = ThreadId.make("thread:warm-up");
+const SLOW_CAPTURE_SECONDS = 30;
+const WARM_UP_TURNS = 2;
+
+const createCommand = (input: {
+  readonly scenario: string;
+  readonly threadId: ThreadId;
+}): OrchestrationV2Command => ({
+  type: "thread.create",
+  commandId: CommandId.make(`${input.scenario}:create:${input.threadId}`),
+  threadId: input.threadId,
+  projectId: ProjectId.make(`project:${input.scenario}`),
+  title: input.threadId,
+  modelSelection: { instanceId: ProviderInstanceId.make("claude"), model: "m" },
+  runtimeMode: "full-access",
+  interactionMode: "default",
+  branch: null,
+  worktreePath: null,
+  createdBy: "user",
+  creationSource: "web",
+});
+
 const sendCommand = (input: {
   readonly scenario: string;
-  readonly seq: number;
+  readonly seq: number | string;
   readonly from: Sender;
+  readonly threadId?: ThreadId;
 }): Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }> => ({
   type: "message.dispatch",
   commandId: CommandId.make(`${input.scenario}:send:${input.seq}`),
-  threadId: LEAD,
+  threadId: input.threadId ?? LEAD,
   messageId: MessageId.make(`${input.scenario}:msg:${input.seq}`),
   text: `${input.from} [msg:${input.seq}]`,
   attachments: [],
@@ -218,7 +241,7 @@ export const run = Effect.fn("Responsiveness.run")(function* (scenario: Scenario
     );
   });
   const absoluteNow = TestClock.testClockWith((clock) => clock.currentTimeMillis);
-  const origin = yield* absoluteNow;
+  let origin = yield* absoluteNow;
   const now = Effect.map(absoluteNow, (at) => at - origin);
   const nextClaimable = worker
     .nextClaimableAt()
@@ -282,6 +305,13 @@ export const run = Effect.fn("Responsiveness.run")(function* (scenario: Scenario
     switch (pending.op) {
       case "startTurn": {
         const view = pending.view;
+        if (view.threadId !== LEAD) {
+          yield* calls.answer(op, () => Exit.succeed(undefined)).pipe(Effect.orDie);
+          yield* settle;
+          yield* emit(ProviderEvents.turnRunning(view.threadId));
+          yield* emit(ProviderEvents.turnCompleted(view.threadId));
+          return true;
+        }
         deliverAll(view.text, { at, via: "turn" });
         turnsStarted += 1;
         yield* calls.answer(op, () => Exit.succeed(undefined)).pipe(Effect.orDie);
@@ -337,6 +367,50 @@ export const run = Effect.fn("Responsiveness.run")(function* (scenario: Scenario
 
   const dueSends = (at: number) => pendingSends.filter((send) => ms(send.at) <= at);
 
+  const runUntilQuiet = Effect.fn("Responsiveness.runUntilQuiet")(function* (horizon: number) {
+    for (;;) {
+      yield* settle;
+      yield* answerAll;
+      const at = yield* absoluteNow;
+      const clockState = yield* TestClock.testClockWith((clock) =>
+        Effect.sync(() => clock.stateUnsafe()),
+      );
+      const claimAt = yield* nextClaimable;
+      const upcoming = [
+        ...clockState.sleeps.map(([timestamp]) => timestamp),
+        ...(Option.isSome(claimAt) ? [claimAt.value] : []),
+      ].filter((timestamp) => timestamp > at && timestamp <= horizon);
+      if (upcoming.length === 0) return;
+      yield* TestClock.setTime(Math.min(...upcoming));
+    }
+  });
+
+  if (scenario.captureSeconds >= SLOW_CAPTURE_SECONDS) {
+    yield* orchestrator
+      .dispatch(createCommand({ scenario: scenario.name, threadId: WARM_UP }))
+      .pipe(Effect.orDie);
+    yield* Effect.forEach(
+      Array.from({ length: WARM_UP_TURNS }, (_, index) => index + 1),
+      (turn) =>
+        orchestrator
+          .dispatch(
+            sendCommand({
+              scenario: scenario.name,
+              seq: `warm-up-${turn}`,
+              from: "user",
+              threadId: WARM_UP,
+            }),
+          )
+          .pipe(
+            Effect.orDie,
+            Effect.andThen(absoluteNow),
+            Effect.flatMap((start) => runUntilQuiet(start + ms(300))),
+          ),
+      { discard: true },
+    );
+    origin = yield* absoluteNow;
+  }
+
   for (;;) {
     yield* settle;
     yield* answerAll;
@@ -353,20 +427,7 @@ export const run = Effect.fn("Responsiveness.run")(function* (scenario: Scenario
         });
         if (send.seq === 1) {
           yield* orchestrator
-            .dispatch({
-              type: "thread.create",
-              commandId: CommandId.make(`${scenario.name}:create`),
-              threadId: LEAD,
-              projectId: ProjectId.make(`project:${scenario.name}`),
-              title: "lead",
-              modelSelection: { instanceId: ProviderInstanceId.make("claude"), model: "m" },
-              runtimeMode: "full-access",
-              interactionMode: "default",
-              branch: null,
-              worktreePath: null,
-              createdBy: "user",
-              creationSource: "web",
-            })
+            .dispatch(createCommand({ scenario: scenario.name, threadId: LEAD }))
             .pipe(Effect.orDie);
         }
         yield* orchestrator
