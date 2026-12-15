@@ -1,6 +1,6 @@
 # t3-send
 
-`t3-send` is this fork's `t3` CLI, installed beside the official one on STHDEV for a single job: `t3 thread send --mode <queue|auto|steer>`. The official v0.1.15 `t3` always queues, so a message waits behind whatever turn is running. `--mode auto` steers a running turn and starts an idle thread. If a server refuses the requested mode, `t3-send` says so on stderr and queues the message instead.
+`t3-send` is this fork's `t3` CLI, installed beside the official one on STHDEV for a single job: `t3 thread send --mode <queue|auto|steer>`. The official v0.1.15 `t3` always queues, so a message waits behind whatever turn is running. `t3-send` defaults to `--mode auto`, which steers a running turn and starts an idle thread. This fork's server never queues an agent's message: it treats `--mode queue` as `auto` too. If a server refuses the requested mode, `t3-send` says so on stderr and queues the message instead.
 
 It is a client only. It talks to the live T3 server (the official `t3` running as `t3code.service`) exactly as the official CLI does, through the same `~/.t3` state, and it never replaces or restarts that server.
 

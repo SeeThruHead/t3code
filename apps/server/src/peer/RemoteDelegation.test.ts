@@ -581,7 +581,7 @@ const boxToolkitLayer = (thread: BoxThread) => {
     sendToThread: (input) =>
       Ref.update(thread.sent, (seen) => [...seen, input.text]).pipe(
         Effect.as(
-          (input.mode === "queue"
+          (input.freshContext === true
             ? { run: { id: boxQueuedRunId, status: "queued" }, delivery: "queued" }
             : { run: { id: boxLaterRunId, status: "running" }, delivery: "started" }) as never,
         ),
@@ -2321,13 +2321,13 @@ const followUpsBehindEachOther = Effect.fnUntraced(function* (
     });
     yield* Ref.set(thread.real, a.threads);
   }
-  const send = (message: string, mode?: "queue") =>
+  const send = (message: string, delivery?: "behind the running turn") =>
     a
       .call("t3_thread_send", {
         environmentId: box.environmentId,
         threadId: remoteThreadId,
         message,
-        ...(mode === undefined ? {} : { mode }),
+        ...(delivery === undefined ? {} : { freshContext: true }),
       })
       .pipe(
         Effect.map((sent) => {
@@ -2336,7 +2336,9 @@ const followUpsBehindEachOther = Effect.fnUntraced(function* (
         }),
       );
   const started = yield* send("Now run the slow suite too.");
-  const queued = queueBehind ? yield* send("Then the e2e suite.", "queue") : undefined;
+  const queued = queueBehind
+    ? yield* send("Then the e2e suite.", "behind the running turn")
+    : undefined;
   return { thread, a, b, started, queued, remoteThreadId, send };
 });
 
@@ -2527,7 +2529,7 @@ it.effect("a follow-up whose run there waits on its own task ends with the answe
       expect(first).toBe("waiting there");
 
       // The next send queues while the thread there is answering the review's result.
-      yield* send("Then the e2e suite.", "queue");
+      yield* send("Then the e2e suite.", "behind the running turn");
       yield* Ref.set(thread.nestedReply, "The review found nothing.");
       yield* Deferred.succeed(thread.nestedSettled, undefined);
       expect(yield* taskResult(a, started)).toMatchObject({
@@ -2549,7 +2551,7 @@ it.effect("a follow-up keeps its own answer when an older box names another's re
       yield* Deferred.await(thread.nestedWaiting);
 
       // The send queued behind it runs and restarts there, and the box names that as the answer.
-      yield* send("Then the e2e suite.", "queue");
+      yield* send("Then the e2e suite.", "behind the running turn");
       yield* Ref.set(thread.nestedRunId, continuationOf(boxQueuedRunId));
       yield* Ref.set(thread.nestedReply, "The e2e suite passes.");
       yield* Deferred.succeed(thread.nestedSettled, undefined);

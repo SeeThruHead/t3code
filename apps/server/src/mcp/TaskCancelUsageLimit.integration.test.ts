@@ -485,7 +485,7 @@ it.effect("task_cancel cancels the follow-up its parent queued in the child", ()
       const sent = yield* service.sendToThread(scope, {
         threadId: childThreadId,
         message: "Also check the logs",
-        mode: "queue",
+        freshContext: true,
         clientRequestId: "queue-follow-up",
       });
       yield* worker.drain();

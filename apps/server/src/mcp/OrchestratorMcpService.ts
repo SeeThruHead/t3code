@@ -301,7 +301,7 @@ export function threadManagementFailure(error: unknown): OrchestratorMcpFailure 
     case "ThreadManagementNoSteerableRunError":
       return failure(
         "thread_not_sendable",
-        `${error.message} Send with mode: "auto" or "queue" to start a new turn there.`,
+        `${error.message} Send with mode: "auto" to start a new turn there.`,
       );
     case "ThreadManagementRunOutputRejectedError":
       return failure("invalid_request", error.message);
@@ -4095,7 +4095,7 @@ const make = Effect.gen(function* () {
       yield* assertTargetWithinLimits(limits, target.thread, scope.client);
       yield* assertSendableThread(target.thread, parent?.thread.id);
 
-      const mode = input.mode ?? "auto";
+      const mode = input.mode === "steer" || input.mode === "restart" ? input.mode : "auto";
       const key = yield* requestKey(input.clientRequestId);
       const messageId = stableOperationMessageId({
         scope,
