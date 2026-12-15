@@ -13,6 +13,7 @@ import * as Quiescence from "@t3tools/shared/Quiescence";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FiberSet from "effect/FiberSet";
@@ -108,7 +109,7 @@ const sendCommand = (input: {
   commandId: CommandId.make(`${input.scenario}:send:${input.seq}`),
   threadId: LEAD,
   messageId: MessageId.make(`${input.scenario}:msg:${input.seq}`),
-  text: `${input.from} #${input.seq}`,
+  text: `${input.from} [msg:${input.seq}]`,
   attachments: [],
   dispatchMode: { type: "start_immediately" },
   deliveryIntent: input.from === "user" ? "steer" : "auto",
@@ -140,6 +141,7 @@ export const run = Effect.fn("Responsiveness.run")(function* (scenario: Scenario
         ProviderAdapterRegistry.layerFromAdapters([adapter]),
         {
           databaseLayer: layerDatabase,
+          turnStartDebounce: Duration.millis(500),
           runEffectWorker: false,
           settings: {
             providerInstances: { [adapter.instanceId]: { driver: adapter.driver, enabled: true } },
@@ -266,9 +268,10 @@ export const run = Effect.fn("Responsiveness.run")(function* (scenario: Scenario
   let active: ActiveTurn | undefined;
   let turnsStarted = 0;
 
-  const deliver = (messageId: MessageId, delivery: Delivery) => {
-    outcomes.get(messageId)?.deliveries.push(delivery);
-  };
+  const deliverAll = (text: string, delivery: Delivery) =>
+    [...text.matchAll(/\[msg:(\d+)\]/g)].forEach(([, seq]) =>
+      outcomes.get(MessageId.make(`${scenario.name}:msg:${seq}`))?.deliveries.push(delivery),
+    );
 
   const answerOne = Effect.fn("Responsiveness.answerOne")(function* () {
     const pending = calls.pending()[0];
@@ -279,7 +282,7 @@ export const run = Effect.fn("Responsiveness.run")(function* (scenario: Scenario
     switch (pending.op) {
       case "startTurn": {
         const view = pending.view;
-        deliver(view.messageId, { at, via: "turn" });
+        deliverAll(view.text, { at, via: "turn" });
         turnsStarted += 1;
         yield* calls.answer(op, () => Exit.succeed(undefined)).pipe(Effect.orDie);
         yield* settle;
@@ -298,7 +301,7 @@ export const run = Effect.fn("Responsiveness.run")(function* (scenario: Scenario
         }
         const seen =
           active === undefined ? at : (active.boundaries.find((boundary) => boundary >= at) ?? at);
-        deliver(pending.view.messageId, { at: seen, via: "steer" });
+        deliverAll(pending.view.text, { at: seen, via: "steer" });
         if (active !== undefined) {
           active = { ...active, endsAt: Math.max(active.endsAt, seen + STEER_FOLLOW_UP_MS) };
         }
