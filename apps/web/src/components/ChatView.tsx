@@ -105,6 +105,7 @@ import {
   type ModelSelection,
   type PreviewAnnotationPayload,
   ProviderInstanceId,
+  type RunId,
   type ServerProvider,
   type OrchestrationV2ProjectedTurnItem,
   type ScopedThreadRef,
@@ -134,6 +135,7 @@ import {
 } from "@t3tools/client-runtime/state/subagentRuntime";
 import {
   getUserQueuedThreadRuns,
+  runStopRequested,
   threadCanSteer,
   threadSupportsProviderHandoff,
 } from "@t3tools/client-runtime/state/thread-workflows";
@@ -194,7 +196,7 @@ import { useActiveThreadRef } from "../hooks/useActiveThreadRef";
 import { composerRequiresModifier, formatAssistantCitationForComposer } from "../composer-logic";
 import {
   deriveTimelineEntriesFromVisibleTurnItems,
-  derivePhase,
+  derivePhaseAfterStop,
   deriveActiveWorkStartedAt,
   deriveCanInterruptRunningThread,
   findLatestTaskList,
@@ -1667,7 +1669,12 @@ export default function ChatView(props: ChatViewProps) {
     canOperateThread &&
     conversationProviderStatus !== null &&
     conversationProviderStatus.supportsConversationRollback !== false;
-  const phase = derivePhase(activeRuntime);
+  const [stopPressedRunId, setStopPressedRunId] = useState<RunId | null>(null);
+  const phase = derivePhaseAfterStop({
+    runtime: activeRuntime,
+    stopPressedRunId,
+    serverStopRequested: runStopRequested(serverProjection, activeRuntime?.activeRunId),
+  });
   const serverThreadId = serverThread?.id;
   const serverThreadEnvironmentId = serverThread?.environmentId;
   const setThreadError = makeThreadErrorSetter({
@@ -2223,11 +2230,13 @@ export default function ChatView(props: ChatViewProps) {
       !readEnvironmentScope(activeThread.environmentId, AuthOrchestrationOperateScope)
     )
       return;
+    setStopPressedRunId(activeRuntime?.activeRunId ?? null);
     const result = await interruptThreadTurn({
       environmentId,
       input: { threadId: activeThread.id },
     });
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+      setStopPressedRunId(null);
       const error = squashAtomCommandFailure(result);
       setThreadError(
         activeThread.id,

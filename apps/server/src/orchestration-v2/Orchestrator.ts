@@ -1226,6 +1226,23 @@ type IdleSend = {
   readonly releasedHeldRuns: ReadonlyArray<OrchestrationV2Run>;
 };
 
+type StoppedRunQueue = {
+  readonly stoppedRuns: ReadonlyArray<OrchestrationV2Run>;
+  readonly held: OrchestrationV2Run;
+};
+
+function queuedWhileRunStopped(stopped: OrchestrationV2Run, queued: OrchestrationV2Run): boolean {
+  if (stopped.ordinal >= queued.ordinal) return false;
+  if (stopped.completedAt === null) return true;
+  return DateTime.isLessThanOrEqualTo(queued.requestedAt, stopped.completedAt);
+}
+
+function releasedByUserMessage({ stoppedRuns, held }: StoppedRunQueue): boolean {
+  if (held.status !== "queued") return false;
+  if (held.queueHeld !== true) return false;
+  return !stoppedRuns.some((stopped) => queuedWhileRunStopped(stopped, held));
+}
+
 function idleSendCanQueue(send: IdleSend): boolean {
   if (send.resolvedMode !== "start_immediately" && send.resolvedMode !== "queue_after_active") {
     return false;
@@ -8738,9 +8755,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
     }
     // Stop leaves the run reading as running until its provider stops. A plain
-    // send in that window queues behind the stopped queue instead of steering
-    // text the agent never receives, and like any user send it releases the
-    // hold; an explicit steer still fails below.
+    // send in that window queues behind the stopping run instead of steering
+    // text the agent never receives, and starts once it stops without
+    // releasing what Stop held; an explicit steer still fails below.
     if (
       command.deliveryIntent === "auto" &&
       (dispatchMode.type === "steer_active" || dispatchMode.type === "restart_active") &&
@@ -9192,10 +9209,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       command.createdBy === "user" &&
       (command.creationSource === "web" || command.creationSource === "mobile") &&
       command.scheduledTaskId === undefined;
-    const heldRunsToRelease =
-      sentByUserFromClient && startsOrQueuesRun && !worktreeSetupUnresolved
-        ? projection.runs.filter((run) => run.status === "queued" && run.queueHeld === true)
-        : [];
+    const userResumesQueue = sentByUserFromClient && startsOrQueuesRun && !worktreeSetupUnresolved;
+    const stoppedRuns = userResumesQueue
+      ? yield* readStoppedRuns({ command, runs: projection.runs, activeRun })
+      : [];
+    const heldRunsToRelease = userResumesQueue
+      ? projection.runs.filter((held) => releasedByUserMessage({ stoppedRuns, held }))
+      : [];
     const waitsForQuietTurnStart =
       turnStartsWaitForQuiet &&
       queueBehindRun === undefined &&
@@ -9402,7 +9422,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         // A restart cancels its run; nobody knows whether the provider read the steer, so a person decides.
         ...(worktreeMissingRun !== undefined ||
         steerFollowUpSource?.status === "cancelled" ||
-        (heldRunsToRelease.length === 0 &&
+        (!userResumesQueue &&
           queueIsHeld &&
           !wakeSkipsHold &&
           queuedRunStop?.skipsHeldQueue !== true)
@@ -15241,6 +15261,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     threadId: ThreadId,
     runId: RunId,
   ) => projectionStore.hasRunInterruptRequest(threadId, runId).pipe(mapDispatchError(command));
+
+  const readStoppedRuns = Effect.fnUntraced(function* (input: {
+    readonly command: MessageDispatchCommand;
+    readonly runs: ReadonlyArray<OrchestrationV2Run>;
+    readonly activeRun: OrchestrationV2Run | undefined;
+  }) {
+    const interrupted = input.runs.filter((run) => run.status === "interrupted");
+    if (input.activeRun === undefined) return interrupted;
+    const { command, activeRun } = input;
+    if (!(yield* stopReachedRun(command, command.threadId, activeRun.id))) return interrupted;
+    return [...interrupted, activeRun];
+  });
 
   const markStoppedRun = Effect.fnUntraced(function* (input: {
     readonly command: Extract<

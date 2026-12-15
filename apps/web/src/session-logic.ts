@@ -1222,6 +1222,20 @@ export function derivePhase(runtime: ThreadStructureRuntime | null): SessionPhas
   return "ready";
 }
 
+type ThreadStopState = {
+  readonly runtime: ThreadStructureRuntime | null;
+  readonly stopPressedRunId: RunId | null;
+  readonly serverStopRequested: boolean;
+};
+
+export function derivePhaseAfterStop(state: ThreadStopState): SessionPhase {
+  const activeRunId = state.runtime?.activeRunId ?? null;
+  if (activeRunId === null) return derivePhase(state.runtime);
+  if (state.serverStopRequested) return "ready";
+  if (activeRunId === state.stopPressedRunId) return "ready";
+  return derivePhase(state.runtime);
+}
+
 /** Preparing and starting runs can be interrupted; Stop need not wait for running. */
 export function deriveCanInterruptRunningThread(
   hasActiveThread: boolean,

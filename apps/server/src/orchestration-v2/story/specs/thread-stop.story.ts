@@ -58,7 +58,7 @@ describe("Spec: Thread Stop & Held Queues", () => {
   );
 
   it.effect(
-    "a user message releases a held queue after Stop, while an agent message keeps it held",
+    "keeps the queue held after Stop through agent and user messages until it is resumed",
     () => {
       const t1 = Thread.ref("stop-release-hold");
       return story(
@@ -79,12 +79,14 @@ describe("Spec: Thread Stop & Held Queues", () => {
         Story.emit(Provider.turnCompleted(t1)),
         Story.runs(t1, ["interrupted", "queued:held", "completed"]),
 
-        // A user message runs immediately, releases the hold, and the held run follows it once done.
-        Story.when(Thread.send(t1, "user-resume")),
-        Story.turnStarts(t1, "user-resume"),
-        Story.runs(t1, ["interrupted", "queued", "completed", "running"]),
+        // A user message runs immediately and leaves the held run held; only Resume starts it.
+        Story.when(Thread.send(t1, "user-message")),
+        Story.turnStarts(t1, "user-message"),
+        Story.runs(t1, ["interrupted", "queued:held", "completed", "running"]),
 
         Story.emit(Provider.turnCompleted(t1)),
+        Story.runs(t1, ["interrupted", "queued:held", "completed", "completed"]),
+        Story.when(Thread.resumeQueue(t1)),
         Story.turnStarts(t1, "held-item"),
         Story.runs(t1, ["interrupted", "completed", "completed", "running"]),
       );
