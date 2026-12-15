@@ -83,6 +83,7 @@ type ActiveTurn = {
 
 const QUIET_TURNS = 16;
 const STEER_FOLLOW_UP_MS = 10_000;
+const PROVIDER_START_MS = 2_000;
 const LEAD = ThreadId.make("thread:lead");
 const ms = (seconds: number) => Math.round(seconds * 1000);
 
@@ -289,6 +290,7 @@ export const run = Effect.fn("Responsiveness.run")(function* (scenario: Scenario
     { from: Sender; sentAt: number; deliveries: Array<Delivery> }
   >();
   let active: ActiveTurn | undefined;
+  let starting: { readonly dueAt: number; readonly attemptId: string } | undefined;
   let turnsStarted = 0;
 
   const deliverAll = (text: string, delivery: Delivery) =>
@@ -297,7 +299,7 @@ export const run = Effect.fn("Responsiveness.run")(function* (scenario: Scenario
     );
 
   const answerOne = Effect.fn("Responsiveness.answerOne")(function* () {
-    const pending = calls.pending()[0];
+    const pending = calls.pending().find((call) => !call.checked);
     if (pending === undefined) return false;
     const op = ops[pending.op as ProviderOpName];
     yield* calls.check(op, undefined).pipe(Effect.orDie);
@@ -314,11 +316,7 @@ export const run = Effect.fn("Responsiveness.run")(function* (scenario: Scenario
         }
         deliverAll(view.text, { at, via: "turn" });
         turnsStarted += 1;
-        yield* calls.answer(op, () => Exit.succeed(undefined)).pipe(Effect.orDie);
-        yield* settle;
-        const shape = turnsStarted === 1 ? scenario.firstTurn : scenario.laterTurns;
-        active = turnOf(shape, at, String(view.raw.attemptId));
-        yield* emit(ProviderEvents.turnRunning(LEAD));
+        starting = { dueAt: at + PROVIDER_START_MS, attemptId: String(view.raw.attemptId) };
         return true;
       }
       case "steerTurn": {
@@ -352,6 +350,16 @@ export const run = Effect.fn("Responsiveness.run")(function* (scenario: Scenario
         return true;
       }
     }
+  });
+
+  const finishStart = Effect.fn("Responsiveness.finishStart")(function* (attemptId: string) {
+    const at = yield* now;
+    starting = undefined;
+    yield* calls.answer(ops.startTurn, () => Exit.succeed(undefined)).pipe(Effect.orDie);
+    yield* settle;
+    const shape = turnsStarted === 1 ? scenario.firstTurn : scenario.laterTurns;
+    active = turnOf(shape, at, attemptId);
+    yield* emit(ProviderEvents.turnRunning(LEAD));
   });
 
   const answerAll = Effect.gen(function* () {
@@ -443,8 +451,14 @@ export const run = Effect.fn("Responsiveness.run")(function* (scenario: Scenario
       restartDone = true;
       yield* FiberSet.clear(workers);
       active = undefined;
+      starting = undefined;
       yield* recovery.reconcile("startup").pipe(Effect.orDie);
       yield* orchestrator.recoverDelegatedTasks;
+      continue;
+    }
+
+    if (starting !== undefined && starting.dueAt <= at) {
+      yield* finishStart(starting.attemptId);
       continue;
     }
 
@@ -462,6 +476,7 @@ export const run = Effect.fn("Responsiveness.run")(function* (scenario: Scenario
       ...pendingSends.map((send) => ms(send.at)),
       ...(restartDone || scenario.restartAt === undefined ? [] : [ms(scenario.restartAt)]),
       ...(active === undefined ? [] : [active.endsAt]),
+      ...(starting === undefined ? [] : [starting.dueAt]),
       ...clockState.sleeps
         .map(([timestamp]) => timestamp - origin)
         .filter((timestamp) => timestamp > at),
