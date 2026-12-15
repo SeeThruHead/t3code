@@ -12,6 +12,7 @@ import {
 import * as Quiescence from "@t3tools/shared/Quiescence";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -513,7 +514,7 @@ export const run = Effect.fn("Responsiveness.run")(function* (scenario: Scenario
     turnsStarted,
     runs: projection.runs.map(
       (candidate) =>
-        `${candidate.ordinal}:${candidate.status}${candidate.queueHeld === true ? ":held" : ""}`,
+        `${candidate.ordinal}:${candidate.status}${candidate.queueHeld === true ? ":held" : ""} req=${DateTime.toEpochMillis(candidate.requestedAt) - origin} start=${candidate.startedAt === null ? "-" : DateTime.toEpochMillis(candidate.startedAt) - origin} msg=${candidate.userMessageId.split(":").at(-1)}`,
     ),
     transcriptProblems,
   } satisfies ScenarioResult;
