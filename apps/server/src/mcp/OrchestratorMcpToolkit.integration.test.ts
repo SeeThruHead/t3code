@@ -393,19 +393,27 @@ describe("orchestrator MCP toolkit", () => {
             ),
           );
 
-        const queuedFollowupCall = yield* invoke("t3_thread_send", {
+        const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+        const queuedSend = yield* threadManagement.sendToThread({
+          projectId,
+          commandId: CommandId.make("command:delegated-child-replay-queued-1"),
           threadId: localChild(delegated.childThreadId),
-          message: queuedFollowupPrompt,
+          senderThreadId: parentThreadId,
+          messageId: MessageId.make("message:delegated-child-replay-queued-1"),
+          text: queuedFollowupPrompt,
+          attachments: [],
           mode: "queue",
-          clientRequestId: "delegated-child-replay-queued-1",
+          createdBy: "agent",
+          creationSource: "mcp",
         });
-        const queuedFollowup = yield* decodeThreadSendResult(
-          queuedFollowupCall.structuredContent,
-        ).pipe(Effect.orDie);
-        expect(queuedFollowup).toMatchObject({
+        expect({ status: queuedSend.run.status, delivery: queuedSend.delivery }).toEqual({
           status: "queued",
           delivery: "queued",
         });
+        const queuedFollowup = {
+          runId: queuedSend.run.id,
+          taskId: queuedSend.run.delegatedTaskId,
+        };
 
         const pendingProjection = yield* orchestrator.getThreadProjection(
           localChild(delegated.childThreadId),

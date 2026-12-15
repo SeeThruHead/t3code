@@ -1289,9 +1289,9 @@ const answerPendingQuestion = Effect.fn("cli.thread.answerPendingQuestion")(func
 
 const sendModeFlag = Flag.Literals("mode", ["queue", "auto", "steer"]).pipe(
   Flag.withDescription(
-    "queue: a busy thread gets it as its next turn. auto: steers a running turn, starts an idle thread. steer: joins the running turn.",
+    "auto: steers a running turn, starts an idle thread. queue: this fork's server treats it as auto; an official server makes it the next turn. steer: joins the running turn.",
   ),
-  Flag.withDefault("queue" as const),
+  Flag.withDefault("auto" as const),
 );
 
 export const sendThreadMessage = (
@@ -1328,7 +1328,7 @@ const threadSendCommand = Command.make("send", {
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Send a message to a thread. By default a busy thread gets it as its next turn; --mode auto steers a running turn instead. A thread waiting on a question gets it as the answer.",
+    "Send a message to a thread. It steers a running turn or starts an idle thread. A thread waiting on a question gets it as the answer.",
   ),
   Command.withHandler((flags) =>
     Effect.gen(function* () {
