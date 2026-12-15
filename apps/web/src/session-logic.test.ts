@@ -31,6 +31,7 @@ import {
   deriveTimelineEntriesFromVisibleTurnItemsWithState,
   deriveRevertTurnCountByUserMessageId,
   derivePhase,
+  derivePhaseAfterStop,
   findLatestTaskList,
   isLatestRunSettled,
   selectMessageImageResources,
@@ -120,6 +121,59 @@ describe("V2 session presentation", () => {
     expect(deriveCanInterruptRunningThread(true, runtimeWithStatus("waiting"))).toBe(true);
 
     expect(deriveCanInterruptRunningThread(true, null)).toBe(false);
+  });
+
+  it("shows a stopped turn as ready at once, before the server confirms it", () => {
+    const runtimeWithStatus = (
+      status: ThreadRuntimeSummary["status"],
+      activeRunId: RunId | null,
+    ): ThreadRuntimeSummary => ({
+      status,
+      activeRunId,
+      providerInstanceId: ProviderInstanceId.make("claude-default"),
+      providerName: null,
+      lastError: null,
+      updatedAt: "2026-12-15T00:00:00.000Z",
+    });
+    const stopped = RunId.make("run-stopped");
+    const next = RunId.make("run-next");
+    const stopping = runtimeWithStatus("running", stopped);
+
+    expect(
+      derivePhaseAfterStop({
+        runtime: stopping,
+        stopPressedRunId: null,
+        serverStopRequested: false,
+      }),
+    ).toBe("running");
+    expect(
+      derivePhaseAfterStop({
+        runtime: stopping,
+        stopPressedRunId: stopped,
+        serverStopRequested: false,
+      }),
+    ).toBe("ready");
+    expect(
+      derivePhaseAfterStop({
+        runtime: stopping,
+        stopPressedRunId: null,
+        serverStopRequested: true,
+      }),
+    ).toBe("ready");
+    expect(
+      derivePhaseAfterStop({
+        runtime: runtimeWithStatus("starting", next),
+        stopPressedRunId: stopped,
+        serverStopRequested: false,
+      }),
+    ).toBe("connecting");
+    expect(
+      derivePhaseAfterStop({
+        runtime: runtimeWithStatus("idle", null),
+        stopPressedRunId: stopped,
+        serverStopRequested: false,
+      }),
+    ).toBe("ready");
   });
 
   it("assigns run rollback to the turn-start message instead of a later steer", () => {

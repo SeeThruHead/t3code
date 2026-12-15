@@ -492,7 +492,7 @@ describe("Spec: Thread Stop & Held Queues", () => {
   );
 
   it.effect(
-    "a user message releases a held queue after Stop, while an agent message keeps it held",
+    "keeps the queue held after Stop through agent and user messages until it is resumed",
     () => {
       const t1 = Thread.ref("stop-release-hold");
       return story(
@@ -513,12 +513,14 @@ describe("Spec: Thread Stop & Held Queues", () => {
         Story.emit(Provider.turnCompleted(t1)),
         Story.runs(t1, ["interrupted", "queued:held", "completed"]),
 
-        // A user message runs immediately, releases the hold, and the held run follows it once done.
-        Story.when(Thread.send(t1, "user-resume")),
-        Story.turnStarts(t1, "user-resume"),
-        Story.runs(t1, ["interrupted", "queued", "completed", "running"]),
+        // A user message runs immediately and leaves the held run held; only Resume starts it.
+        Story.when(Thread.send(t1, "user-message")),
+        Story.turnStarts(t1, "user-message"),
+        Story.runs(t1, ["interrupted", "queued:held", "completed", "running"]),
 
         Story.emit(Provider.turnCompleted(t1)),
+        Story.runs(t1, ["interrupted", "queued:held", "completed", "completed"]),
+        Story.when(Thread.resumeQueue(t1)),
         Story.turnStarts(t1, "held-item"),
         Story.runs(t1, ["interrupted", "completed", "completed", "running"]),
       );
@@ -879,28 +881,26 @@ describe("Regressions: Steering & Stop Safety", () => {
     },
   );
 
-  it.effect(
-    "[PR #16926] queues a plain send behind a stopped queue and releases the hold without dropping items",
-    () => {
-      const t1 = Thread.ref("plain-send-releases-stopped-queue");
-      return story(
-        Story.runningTurn(t1, "first"),
-        Story.when(Thread.queue(t1, "held-first")),
-        Story.when(Thread.stop(t1)),
-        Story.turnInterrupts(t1),
-        Story.runs(t1, ["interrupted", "queued:held"]),
+  it.effect("[PR #16926] starts a plain send after Stop without dropping the held queue", () => {
+    const t1 = Thread.ref("plain-send-keeps-stopped-queue");
+    return story(
+      Story.runningTurn(t1, "first"),
+      Story.when(Thread.queue(t1, "held-first")),
+      Story.when(Thread.stop(t1)),
+      Story.turnInterrupts(t1),
+      Story.runs(t1, ["interrupted", "queued:held"]),
 
-        // Plain user send runs immediately, releases the hold, and held-first runs right after.
-        Story.when(Thread.send(t1, "second-after-stop")),
-        Story.turnStarts(t1, "second-after-stop"),
-        Story.runs(t1, ["interrupted", "queued", "running"]),
+      // Plain user send runs immediately; held-first stays held until it is resumed.
+      Story.when(Thread.send(t1, "second-after-stop")),
+      Story.turnStarts(t1, "second-after-stop"),
+      Story.runs(t1, ["interrupted", "queued:held", "running"]),
 
-        Story.emit(Provider.turnCompleted(t1)),
-        Story.turnStarts(t1, "held-first"),
-        Story.runs(t1, ["interrupted", "completed", "running"]),
-      );
-    },
-  );
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.when(Thread.resumeQueue(t1)),
+      Story.turnStarts(t1, "held-first"),
+      Story.runs(t1, ["interrupted", "completed", "running"]),
+    );
+  });
 
   it.effect(
     "[#49789] keeps a scheduled steer queued behind a request that lands after the scheduler's check",
