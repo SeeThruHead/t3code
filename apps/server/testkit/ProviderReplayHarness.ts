@@ -228,6 +228,9 @@ export interface ProviderReplayLayerOptions {
    * orchestrator offers. It is a reference, so the layer's type cannot name it.
    */
   readonly continuationRequests?: Layer.Layer<never>;
+  readonly wrapCheckpointStore?: (
+    store: CheckpointStore.CheckpointStore["Service"],
+  ) => CheckpointStore.CheckpointStore["Service"];
 }
 
 export function runOrchestratorV2ProviderReplayScenario<
@@ -424,10 +427,10 @@ export function layerWithRegistry<Error>(
   ).pipe(
     Layer.provideMerge(layerLeaves),
     Layer.provide(
-      CheckpointStore.layer.pipe(
-        Layer.provide(VcsDriverRegistry.layer),
-        Layer.provide(VcsProcess.layer),
-      ),
+      Layer.effect(
+        CheckpointStore.CheckpointStore,
+        Effect.map(CheckpointStore.make, options.wrapCheckpointStore ?? ((store) => store)),
+      ).pipe(Layer.provide(VcsDriverRegistry.layer), Layer.provide(VcsProcess.layer)),
     ),
     Layer.provide(
       Layer.succeed(
