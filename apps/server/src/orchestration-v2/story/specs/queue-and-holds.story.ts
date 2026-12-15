@@ -314,4 +314,22 @@ describe("Spec: Queue and Holds", () => {
       Story.runs(t1, ["completed", "completed", "cancelled"]),
     );
   });
+  it.effect("batches the agent messages a restart left queued past the user's held ones", () => {
+    const story = Story.make({ name: "queue-batch-past-held" });
+    const t1 = Thread.ref("batch-past-held");
+    const agent = { createdBy: "agent", creationSource: "mcp" } as const;
+    return story(
+      Story.runningTurn(t1, "active"),
+      Story.when(Thread.queue(t1, "agent-1", agent)),
+      Story.when(Thread.queue(t1, "user-1")),
+      Story.when(Thread.queue(t1, "agent-2", agent)),
+      Story.when(Thread.queue(t1, "user-2")),
+      Story.when(Thread.queue(t1, "agent-3", agent)),
+      Story.reconcile("startup"),
+      Story.turnStarts(t1),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.turnStarts(t1, /agent-1[\s\S]*agent-2[\s\S]*agent-3/),
+      Story.emit(Provider.turnCompleted(t1)),
+    );
+  });
 });
