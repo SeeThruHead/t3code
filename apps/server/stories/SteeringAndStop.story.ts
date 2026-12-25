@@ -819,9 +819,7 @@ describe("Regressions: Steering & Stop Safety", () => {
       Story.runs(target, ["running", "queued", "queued"]),
 
       Story.emit(Provider.turnCompleted(target)),
-      Story.turnStarts(target, /next task/),
-      Story.emit(Provider.turnCompleted(target)),
-      Story.turnStarts(target, /late ping/),
+      Story.turnStarts(target, /next task[\s\S]*late ping/),
     );
   });
 
@@ -934,7 +932,7 @@ describe("Regressions: Steering & Stop Safety", () => {
   );
 
   it.effect(
-    "requeues an unread steer between older and newer queued messages, preserving its model even when promoted again",
+    "requeues an unread steer between older and newer queued messages, in the turn of the older one",
     () => {
       const t1 = Thread.ref("unread-steer-order");
       const codex = ProviderInstanceId.make("codex");
@@ -948,31 +946,17 @@ describe("Regressions: Steering & Stop Safety", () => {
         Story.emit(Provider.steerUpdated(t1, { status: "pending" })),
         Story.when(Thread.queue(t1, "after", { modelSelection: altModel })),
 
-        // Turn 1 ends without consuming the steer: "before" runs first, "steer" waits behind it on its own model.
+        // Turn 1 ends without consuming the steer: it shares the turn of "before", and "after" waits on its own model.
         Story.emit(Provider.turnCompleted(t1)),
-        Story.turnStarts(t1, "before"),
+        Story.turnStarts(t1, "before\n\n---\n\nsteer", { model: "test-model" }),
         Story.projection(t1, (p) => {
-          const queued = p.runs
-            .filter((run) => run.status === "queued")
-            .toSorted(
-              (left, right) =>
-                (left.queuePosition ?? left.ordinal) - (right.queuePosition ?? right.ordinal),
-            );
+          const queued = p.runs.filter((run) => run.status === "queued");
           assert.deepEqual(
             queued.map((run) => p.messages.find((m) => m.id === run.userMessageId)?.text),
-            ["steer", "after"],
+            ["after"],
           );
-          assert.equal(queued[0]?.modelSelection.model, "test-model");
-          assert.equal(queued[1]?.modelSelection.model, "alt-model");
+          assert.equal(queued[0]?.modelSelection.model, "alt-model");
         }),
-
-        // Promoting the requeued steer into "before" and leaving it unread again still runs it before "after".
-        Story.when(Thread.promoteQueued(t1, 0)),
-        Story.call(Provider.steerTurn, { threadId: t1, text: "steer" }),
-        Story.succeed(Provider.steerTurn),
-        Story.emit(Provider.steerUpdated(t1, { status: "pending" })),
-        Story.emit(Provider.turnCompleted(t1)),
-        Story.turnStarts(t1, "steer"),
         Story.emit(Provider.turnCompleted(t1)),
         Story.turnStarts(t1, "after", { model: "alt-model" }),
         Story.emit(Provider.turnCompleted(t1)),

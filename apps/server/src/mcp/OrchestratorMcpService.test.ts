@@ -5170,7 +5170,7 @@ describe("OrchestratorMcpService on a live provider", () => {
           const sent = yield* service.sendToThread(owner, {
             threadId: childThreadId,
             message: "Also check the logs",
-            mode: "queue",
+            freshContext: true,
             clientRequestId: "queue-follow-up",
           });
           yield* worker.drain();
@@ -5198,32 +5198,14 @@ describe("OrchestratorMcpService on a live provider", () => {
   ] as const)("an agent's queue send $name instead of queueing", ({ running, delivery }) =>
     Effect.gen(function* () {
       const cwd = yield* checkpointWorkspace("mcp-agent-send");
-      const layerAdapters = ProviderAdapterRegistry.layerSingle(liveAdapter(cwd));
-      const layerDatabase = SqlitePersistence.layerMemory;
-      const layerOrchestrator = ProviderReplayHarness.layerWithRegistry(
-        { name: "mcp-agent-send" },
-        layerAdapters,
-        { databaseLayer: layerDatabase, runEffectWorker: false },
-      );
-      const layerThreads = ThreadManagementService.layer.pipe(
-        Layer.provideMerge(layerOrchestrator),
-        Layer.provide(ServerSettings.layerTest()),
-        Layer.provide(CommandReceiptStore.layer.pipe(Layer.provide(layerDatabase))),
-      );
-      const layerTest = layerOrchestratorService.pipe(
-        Layer.provideMerge(layerThreads),
-        Layer.provide(
-          Layer.mergeAll(
-            NodeServices.layer,
-            NodeCrypto.layer,
-            layerAdapters,
-            ServerSettings.layerTest(),
-            Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
-            Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeedNone }),
-            Layer.mock(SecretRequests.SecretRequests)({}),
-            Layer.mock(RemoteDelegation.RemoteDelegation)({}),
-            Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
-          ),
+      const layerTest = OrchestratorMcpService.layer.pipe(
+        Layer.provideMerge(
+          McpToolkitSupport.makeMcpTestBaseLayer({
+            prefix: "t3-mcp-agent-send-",
+            name: "mcp-agent-send",
+            adapterRegistry: ProviderAdapterRegistry.layerSingle(liveAdapter(cwd)),
+            environmentDescriptor: defaultEnvDescriptor,
+          }),
         ),
       );
       yield* Effect.gen(function* () {

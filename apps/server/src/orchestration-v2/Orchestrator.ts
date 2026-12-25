@@ -3077,7 +3077,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const queuedRunsJoiningTurn = Effect.fn("Orchestrator.queuedRunsJoiningTurn")(function* (input: {
     readonly projection: Pick<OrchestrationV2ThreadProjection, "thread" | "runs" | "messages">;
     readonly leading: QueuedMessageRun;
-    readonly adapter: ProviderAdapter.ProviderAdapterV2["Service"];
+    readonly adapter: ProviderAdapter.ProviderAdapter["Service"];
     readonly providerThreadId: ProviderThreadId;
   }) {
     const needsOwnTurn = ({ message }: QueuedMessageRun) =>
