@@ -4,7 +4,7 @@ This fork's `main` is an upstream release tag (now `v0.1.17`) plus Shane's own c
 
 The same tag runs everywhere: STHDEV (Linux x64, background service under systemd) and the Macs (macOS arm64, the desktop app). Each machine builds it for itself: STHDEV with `release.sh` and `switch.sh`, a Mac with `desktop-release.sh` and `desktop-switch.sh` (below). A Mac also builds `release.sh` for the `t3` CLI.
 
-The web app is built with the Crew plugin (`SeeThruHead/t3code-crew`) cloned into `apps/web/plugins/crew` at the commit in `crew.ref`.
+The web app is built with the Crew plugin (`SeeThruHead/t3code-crew`) cloned into `apps/web/plugins/crew` at the commit in `crew.ref`. To ship a Crew change, put its full commit hash in `crew.ref` on `main`, then release and switch to a new tag. Building `apps/web` in a clone does not change an app that runs the fork's desktop build.
 
 ## Release: tag, build, install
 
