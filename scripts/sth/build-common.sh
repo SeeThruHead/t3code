@@ -37,7 +37,7 @@ ensure_tag() {
     echo "origin already has $tag"
     return
   fi
-  timeout 60 git -C "$checkout_dir" fetch origin main
+  timeout 60 git -C "$checkout_dir" fetch origin +refs/heads/main:refs/remotes/origin/main
   git -C "$checkout_dir" tag -a "$tag" -m "T3 Code fork $tag" origin/main
   timeout 60 git -C "$checkout_dir" push origin "refs/tags/$tag"
   echo "tagged origin/main ($(git -C "$checkout_dir" rev-parse --short "$tag^{commit}")) as $tag and pushed it"
