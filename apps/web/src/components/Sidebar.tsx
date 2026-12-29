@@ -69,6 +69,7 @@ import {
 } from "@t3tools/client-runtime/state/thread-search";
 import { foldSearchQuery, rankMessageMatches } from "@t3tools/shared/paletteSearch";
 import { findForMessageMatch, openThreadFindOnQuery } from "./chat/threadFindStore";
+import { PluginSidebarThreadList } from "~/plugins/host";
 import {
   threadRuntimeCanArchive,
   type EnvironmentThreadShell,
@@ -1258,6 +1259,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const isSearchingThreads = threadSearchQuery.trim().length > 0;
   const showRecentSearches = searchFocused && !isSearchingThreads && recentSearches.length > 0;
   const showThreadList = !isSearchingThreads && !showRecentSearches;
+  const showsPluginThreadList = PluginSidebarThreadList !== undefined && showThreadList;
   const allThreads = useQuietThreadShells(isSearchingThreads);
   const threads =
     excludedEnvironmentIds.size === 0
@@ -4014,7 +4016,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           </SidebarGroup>
         }
       >
-        <SidebarGroup className="flex-1" role="presentation">
+        {PluginSidebarThreadList && showsPluginThreadList ? (
+          <SidebarGroup className="flex-1">
+            <PluginSidebarThreadList />
+          </SidebarGroup>
+        ) : null}
+        <SidebarGroup className={showsPluginThreadList ? "hidden" : "flex-1"} role="presentation">
           {showRecentSearches ? (
             <>
               <SidebarRecentSearches
