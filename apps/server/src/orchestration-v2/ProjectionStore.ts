@@ -8680,7 +8680,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               providerTurns,
             });
             const messageIds = [run, unsentSource].flatMap((source) =>
-              source === undefined ? [] : [source.userMessageId],
+              source === undefined
+                ? []
+                : [source.userMessageId, ...(source.joinedMessageIds ?? [])],
             );
             const messages = yield* sql<PayloadRow>`
               SELECT payload_json FROM orchestration_v2_projection_messages

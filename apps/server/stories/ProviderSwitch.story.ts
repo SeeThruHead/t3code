@@ -769,13 +769,12 @@ describe("Spec: Provider Switch & Context Handoff", () => {
         Story.succeed(codex.unloadThread),
         Story.turnStarts(t, /daily check/, { provider: claude }),
         Story.emit(Provider.turnCompleted(t)),
-        Story.turnStarts(t, /CODEX_PLAN[\s\S]*queued reply/, { provider: claude }),
-        Story.emit(Provider.turnCompleted(t)),
-        Story.turnStarts(t, "second reply", { provider: claude }),
+        Story.turnStarts(t, /CODEX_PLAN[\s\S]*queued reply[\s\S]*second reply/, {
+          provider: claude,
+        }),
         Story.projection(t, (p) => {
           const runs = p.runs.toSorted((a, b) => a.ordinal - b.ordinal);
           assert.notEqual(runs[2]?.providerThreadId, runs[1]?.providerThreadId);
-          assert.equal(runs[3]?.providerThreadId, runs[2]?.providerThreadId);
         }),
       );
     },
@@ -1020,18 +1019,15 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
         Story.succeed(claude.unloadThread),
         Story.turnStarts(
           t1,
-          /CODEX_FIRST_ANSWER[\s\S]*CLAUDE_AFTER_COMPACTION[\s\S]*remember code 7319/,
+          /CODEX_FIRST_ANSWER[\s\S]*CLAUDE_AFTER_COMPACTION[\s\S]*remember code 7319[\s\S]*what was the code/,
           {
             provider: codex,
           },
         ),
         Story.emit(Provider.turnCompleted(t1)),
-        Story.turnStarts(t1, "what was the code", { provider: codex }),
-        Story.emit(Provider.turnCompleted(t1)),
         Story.projection(t1, (p) => {
           const runs = p.runs.toSorted((left, right) => left.ordinal - right.ordinal);
           assert.notEqual(runs[2]?.providerThreadId, runs[0]?.providerThreadId);
-          assert.equal(runs[3]?.providerThreadId, runs[2]?.providerThreadId);
           assert.lengthOf(
             p.contextHandoffs.filter((handoff) => handoff.targetRunId === runs[3]?.id),
             0,

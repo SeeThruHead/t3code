@@ -52,6 +52,8 @@ import * as ProviderTurnStartServiceTestkit from "./ProviderTurnStartFixtures.ts
 import * as RuntimeLayer from "../src/orchestration-v2/runtimeLayer.ts";
 import * as RuntimePolicy from "../src/orchestration-v2/RuntimePolicy.ts";
 import * as ThreadCommandExecutor from "../src/orchestration-v2/ThreadCommandExecutor.ts";
+import { TurnStartDebounce } from "../src/orchestration-v2/TurnStartDebounce.ts";
+import * as Duration from "effect/Duration";
 import * as CommandOutputRecorder from "./CommandOutputRecorder.ts";
 import {
   runOrchestratorV2Scenario,
@@ -200,6 +202,7 @@ export interface ProviderReplayLayerOptions {
   readonly continueThreadsAfterServerUpdate?: boolean;
   readonly threadGroupsEnabled?: boolean;
   readonly responseStreamingMode?: ResponseStreamingMode;
+  readonly turnStartDebounce?: Duration.Duration;
   /** Server settings over the harness defaults, such as to enable a provider instance. */
   readonly settings?: Parameters<typeof ServerSettings.layerTest>[0];
   /** Lets a test hold a projection read open to order concurrent dispatches. */
@@ -222,6 +225,9 @@ export interface ProviderReplayLayerOptions {
    * orchestrator offers. It is a reference, so the layer's type cannot name it.
    */
   readonly continuationRequests?: Layer.Layer<never>;
+  readonly wrapCheckpointStore?: (
+    store: CheckpointStore.CheckpointStore["Service"],
+  ) => CheckpointStore.CheckpointStore["Service"];
 }
 
 export function runOrchestratorV2ProviderReplayScenario<
@@ -418,10 +424,10 @@ export function layerWithRegistry<Error>(
   ).pipe(
     Layer.provideMerge(layerLeaves),
     Layer.provide(
-      CheckpointStore.layer.pipe(
-        Layer.provide(VcsDriverRegistry.layer),
-        Layer.provide(VcsProcess.layer),
-      ),
+      Layer.effect(
+        CheckpointStore.CheckpointStore,
+        Effect.map(CheckpointStore.make, options.wrapCheckpointStore ?? ((store) => store)),
+      ).pipe(Layer.provide(VcsDriverRegistry.layer), Layer.provide(VcsProcess.layer)),
     ),
     Layer.provide(
       Layer.succeed(
@@ -433,6 +439,7 @@ export function layerWithRegistry<Error>(
       ),
     ),
     Layer.provide(ProviderTurnStartServiceTestkit.layer),
+    Layer.provide(Layer.succeed(TurnStartDebounce, options.turnStartDebounce ?? Duration.zero)),
     Layer.provide(
       Layer.mergeAll(
         options.providerInstances === undefined

@@ -242,9 +242,7 @@ describe("Spec: Queue and Holds", () => {
       Story.turnStarts(t1, "claude follow-up", { provider: claude }),
       Story.emit(Provider.turnCompleted(t1)),
       // Neither waits for a second send or Resume. A message that named no model follows the thread.
-      Story.turnStarts(t1, "plain follow-up", { provider: claude }),
-      Story.emit(Provider.turnCompleted(t1)),
-      Story.turnStarts(t1, "fresh prompt", { provider: claude }),
+      Story.turnStarts(t1, "plain follow-up\n\n---\n\nfresh prompt", { provider: claude }),
       Story.emit(Provider.turnCompleted(t1)),
     );
   });
@@ -303,16 +301,21 @@ describe("Spec: Queue and Holds", () => {
       Story.turnStarts(t1, "continue"),
       Story.when(Thread.resumeQueue(t1)),
       Story.emit(Provider.turnCompleted(t1)),
-      Story.turnStarts(t1, "first-queued"),
-      Story.emit(Provider.turnCompleted(t1)),
-      Story.turnStarts(t1, "second-queued"),
+      Story.turnStarts(t1, "first-queued\n\n---\n\nsecond-queued"),
       Story.emit(Provider.turnCompleted(t1)),
       Story.projection(t1, (p) => {
-        const texts = p.runs.map(
+        const startedRuns = p.runs.filter((run) => run.status !== "cancelled");
+        const texts = startedRuns.map(
           (run) => p.messages.find((msg) => msg.id === run.userMessageId)?.text,
         );
-        assert.deepEqual(texts, ["active", "continue", "first-queued", "second-queued"]);
-        const ordinals = p.runs.map((run) => run.ordinal);
+        assert.deepEqual(texts, ["active", "continue", "first-queued"]);
+        assert.deepEqual(
+          p.visibleTurnItems.flatMap(({ item }) =>
+            item.type === "user_message" ? [item.text] : [],
+          ),
+          ["active", "continue", "first-queued", "second-queued"],
+        );
+        const ordinals = startedRuns.map((run) => run.ordinal);
         assert.deepEqual(
           ordinals,
           ordinals.toSorted((a, b) => a - b),
@@ -547,6 +550,25 @@ describe("Spec: Queue and Holds", () => {
       Story.turnStarts(t1, "follow-up"),
       Story.emit(Provider.turnCompleted(t1)),
       Story.runs(t1, ["failed", "queued:held", "completed", "completed"]),
+    );
+  });
+
+  it.effect("batches the agent messages a restart left queued past the user's held ones", () => {
+    const story = Story.make({ name: "queue-batch-past-held" });
+    const t1 = Thread.ref("batch-past-held");
+    const agent = { createdBy: "agent", creationSource: "mcp" } as const;
+    return story(
+      Story.runningTurn(t1, "active"),
+      Story.when(Thread.queue(t1, "agent-1", agent)),
+      Story.when(Thread.queue(t1, "user-1")),
+      Story.when(Thread.queue(t1, "agent-2", agent)),
+      Story.when(Thread.queue(t1, "user-2")),
+      Story.when(Thread.queue(t1, "agent-3", agent)),
+      Story.reconcile("startup"),
+      Story.turnStarts(t1),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.turnStarts(t1, /agent-1[\s\S]*agent-2[\s\S]*agent-3/),
+      Story.emit(Provider.turnCompleted(t1)),
     );
   });
 });

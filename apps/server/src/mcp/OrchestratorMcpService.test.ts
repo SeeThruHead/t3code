@@ -5336,7 +5336,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService thread list", (it) => {
   );
 });
 
-describe("OrchestratorMcpService thread stop", () => {
+describe("OrchestratorMcpService on a live provider", () => {
   const driver = ProviderDriverKind.make("codex");
   const instanceId = ProviderInstanceId.make("codex");
   const modelSelection = { instanceId, model: "gpt-5.4" };
@@ -5415,7 +5415,7 @@ describe("OrchestratorMcpService thread stop", () => {
                 completedAt: null,
               },
             }).pipe(Effect.asVoid),
-          steerTurn: () => Effect.die("unused"),
+          steerTurn: () => Effect.void,
           interruptTurn: () => Effect.void,
           respondToRuntimeRequest: () => Effect.die("unused"),
           readThreadSnapshot: () => Effect.die("unused"),
@@ -5956,7 +5956,7 @@ describe("OrchestratorMcpService thread stop", () => {
           const sent = yield* service.sendToThread(owner, {
             threadId: childThreadId,
             message: "Also check the logs",
-            mode: "queue",
+            freshContext: true,
             clientRequestId: "queue-follow-up",
           });
           yield* worker.drain();
@@ -5976,5 +5976,80 @@ describe("OrchestratorMcpService thread stop", () => {
           assert.isFalse(Orchestrator.threadHasUnfinishedWork(childAfter));
         }).pipe(Effect.provide(layerTest));
       }),
+  );
+
+  it.effect.each([
+    { name: "steers a running turn", running: true, delivery: "steered" },
+    { name: "starts a turn on an idle thread", running: false, delivery: "started" },
+  ] as const)("an agent's queue send $name instead of queueing", ({ running, delivery }) =>
+    Effect.gen(function* () {
+      const cwd = yield* checkpointWorkspace("mcp-agent-send");
+      const layerTest = OrchestratorMcpService.layer.pipe(
+        Layer.provideMerge(
+          McpToolkitSupport.makeMcpTestBaseLayer({
+            prefix: "t3-mcp-agent-send-",
+            name: "mcp-agent-send",
+            adapterRegistry: ProviderAdapterRegistry.layerSingle(liveAdapter(cwd)),
+            environmentDescriptor: defaultEnvDescriptor,
+          }),
+        ),
+      );
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make("create"),
+          threadId,
+          projectId: ProjectId.make("project:mcp-agent-send"),
+          title: "Agent send",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: cwd,
+          createdBy: "user",
+          creationSource: "web",
+        });
+        const turnRunning = yield* orchestrator.streamDomainEvents.pipe(
+          Stream.filter(
+            (event) => event.type === "provider-turn.updated" && event.payload.status === "running",
+          ),
+          Stream.take(1),
+          Stream.runDrain,
+          Effect.forkScoped,
+        );
+        if (running) {
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make("send:work"),
+            threadId,
+            messageId: MessageId.make("message:work"),
+            text: "work",
+            attachments: [],
+            dispatchMode: { type: "start_immediately" },
+            createdBy: "user",
+            creationSource: "web",
+          });
+          yield* worker.drain();
+          yield* Fiber.join(turnRunning);
+        }
+
+        const sent = yield* service.sendToThread(client, {
+          threadId,
+          message: "Also check the tests.",
+          mode: "queue",
+          clientRequestId: "agent-send",
+        });
+
+        assert.equal(sent.delivery, delivery);
+        const { runs } = yield* orchestrator.getThreadProjection(threadId);
+        assert.deepEqual(
+          runs.map((run) => run.status),
+          [running ? "running" : "starting"],
+        );
+      }).pipe(Effect.provide(layerTest));
+    }),
   );
 });

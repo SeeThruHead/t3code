@@ -163,9 +163,7 @@ describe("Spec: Server Restart Continuation & Recovery", () => {
           );
         }),
         Story.emit(Provider.turnCompleted(thread)),
-        Story.turnStarts(thread, "first"),
-        Story.emit(Provider.turnCompleted(thread)),
-        Story.turnStarts(thread, "second"),
+        Story.turnStarts(thread, "first\n\n---\n\nsecond"),
       );
     },
   );
@@ -259,7 +257,7 @@ describe("Spec: Provider Runtime Recovery", () => {
       Story.when(Thread.queue(t1, "last")),
       Story.emit(Provider.approvalRequest(t1, { id: "background", background: true })),
       Story.emit(Provider.turnCompleted(t1)),
-      Story.turnStarts(t1, "next"),
+      Story.turnStarts(t1, "next\n\n---\n\nlast"),
       Story.projection(t1, (p) => {
         assert.equal(p.runtimeRequests[0]?.status, "pending");
         // Clients drop a new item that sorts before the history they loaded, and a queued run's
@@ -267,10 +265,13 @@ describe("Spec: Provider Runtime Recovery", () => {
         const order = p.turnItems.flatMap((item) =>
           item.type === "user_message" || item.type === "approval_request" ? [item.type] : [],
         );
-        assert.deepEqual(order, ["user_message", "approval_request", "user_message"]);
+        assert.deepEqual(order, [
+          "user_message",
+          "approval_request",
+          "user_message",
+          "user_message",
+        ]);
       }),
-      Story.emit(Provider.turnCompleted(t1)),
-      Story.turnStarts(t1, "last"),
       Story.emit(Provider.turnCompleted(t1)),
 
       Story.reconcile("startup"),

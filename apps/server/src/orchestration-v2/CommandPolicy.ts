@@ -2,6 +2,7 @@ import { CommandId, ThreadId, type RunId } from "@t3tools/contracts/baseSchemas"
 import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
+  latestProviderTurnForAttempt,
   type OrchestrationV2Command,
   type OrchestrationV2GoalCommand,
   type OrchestrationV2ProviderGoalStatus,
@@ -148,6 +149,25 @@ export function isActiveRun(run: OrchestrationV2Run): boolean {
     run.status === "running" ||
     run.status === "waiting"
   );
+}
+
+export function awaitsTurnStart(
+  projection: Pick<OrchestrationV2ThreadProjection, "providerTurns">,
+  run: OrchestrationV2Run,
+): boolean {
+  if (run.status === "waiting") return false;
+  const turn = latestProviderTurnForAttempt(projection.providerTurns, run.activeAttemptId);
+  return turn === undefined || turn.status === "pending";
+}
+
+export function isAgentSendThatJoinsTurns(
+  command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
+): boolean {
+  if (command.deliveryIntent !== "auto" || command.createdBy !== "agent") return false;
+  if (command.freshContext === true || command.outputSchema !== undefined) return false;
+  if (command.notification !== undefined || command.delegatedCompletion !== undefined) return false;
+  if (command.steerFollowUpOfRunId !== undefined) return false;
+  return !isSlashCommand(command);
 }
 
 /**
