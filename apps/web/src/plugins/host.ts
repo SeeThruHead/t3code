@@ -13,6 +13,10 @@ const firstProvided = <K extends keyof T3Plugin>(key: K): T3Plugin[K] | undefine
 
 export const PluginSidebarThreadList = firstProvided("SidebarThreadList");
 
+export const sidebarPluginName = installedPlugins.find(
+  (plugin) => plugin.SidebarThreadList !== undefined,
+)?.name;
+
 export const PluginChatHeaderStart = firstProvided("ChatHeaderStart");
 
 export const pluginFoldsMessage = (
