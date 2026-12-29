@@ -54,7 +54,7 @@ install_runtime() {
   [[ ! -e "$staging" ]] || fail "$staging is left from an earlier run; delete it and rerun"
   mkdir -p "$staging"
   tar -xzf "$(archive_path)" -C "$staging"
-  mv "$staging/$archive_stem" "$install_dir"
+  mv "$staging/t3-$resource_key" "$install_dir"
   rmdir "$staging"
   printf '%s' "$version" > "$install_dir/.install-complete"
   echo "installed: $("$install_dir/t3" --version)"
