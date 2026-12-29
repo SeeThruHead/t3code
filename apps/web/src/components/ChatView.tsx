@@ -88,7 +88,7 @@ import {
   AuthPreviewOperateScope,
   AuthTerminalOperateScope,
 } from "@t3tools/contracts/auth";
-import type { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId, MessageId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ChatFileAttachment } from "@t3tools/contracts/chatAttachment";
 import type {
   ResponseContextRecord,
@@ -219,7 +219,7 @@ import { useActiveThreadRef } from "../hooks/useActiveThreadRef";
 import { formatAssistantCitationForComposer } from "../composer-logic";
 import {
   deriveTimelineEntriesFromVisibleTurnItems,
-  derivePhase,
+  derivePhaseAfterStop,
   deriveActiveWorkStartedAt,
   deriveCanInterruptRunningThread,
   findLatestTaskList,
@@ -1733,7 +1733,18 @@ export default function ChatView(props: ChatViewProps) {
     canOperateThread &&
     conversationProviderStatus !== null &&
     conversationProviderStatus.supportsConversationRollback !== false;
-  const phase = derivePhase(activeRuntime);
+  const [stopPressedRunId, setStopPressedRunId] = useState<RunId | null>(null);
+  const activeRunId = activeRuntime?.activeRunId ?? null;
+  const stopRequestedRunIds = useThreadStructureValue(
+    activeRunId === null ? null : routeThreadDetailRef,
+    selectStopRequestedRunIds,
+  );
+  const serverStopRequested = activeRunId !== null && stopRequestedRunIds.includes(activeRunId);
+  const phase = derivePhaseAfterStop({
+    runtime: activeRuntime,
+    stopPressedRunId,
+    serverStopRequested,
+  });
   const serverThreadId = serverThread?.id;
   const serverThreadEnvironmentId = serverThread?.environmentId;
   const setThreadError = makeThreadErrorSetter({
@@ -1865,18 +1876,9 @@ export default function ChatView(props: ChatViewProps) {
     compactionRunning,
     activeRunId: activeRuntime?.activeRunId,
   };
-  // Stop is read from the rows only for a run that could otherwise be steered.
-  const steerableUnlessStopped =
-    steerInput.activeRunId != null &&
-    threadCanSteer(serverProjection, { ...steerInput, stopRequested: false });
-  const stopRequestedRunIds = useThreadStructureValue(
-    steerableUnlessStopped ? routeThreadDetailRef : null,
-    selectStopRequestedRunIds,
-  );
   const canSteer = threadCanSteer(serverProjection, {
     ...steerInput,
-    stopRequested:
-      steerInput.activeRunId != null && stopRequestedRunIds.includes(steerInput.activeRunId),
+    stopRequested: serverStopRequested,
   });
   const isWorking = deriveTimelineWorking({
     phase,
@@ -2293,11 +2295,13 @@ export default function ChatView(props: ChatViewProps) {
       !readEnvironmentScope(activeThread.environmentId, AuthOrchestrationOperateScope)
     )
       return;
+    setStopPressedRunId(activeRuntime?.activeRunId ?? null);
     const result = await interruptThreadTurn({
       environmentId,
       input: { threadId: activeThread.id },
     });
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+      setStopPressedRunId(null);
       const error = squashAtomCommandFailure(result);
       setThreadError(
         activeThread.id,
