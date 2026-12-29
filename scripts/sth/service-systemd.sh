@@ -5,16 +5,16 @@ readonly unit_file="$HOME/.config/systemd/user/$unit"
 readonly dropin_dir="$unit_file.d"
 readonly dropin="$dropin_dir/50-t3-fork.conf"
 
-dropin_dir_holds_only_ours() {
+only_we_set_the_program() {
   [[ ! -e "$dropin_dir" ]] && return 0
-  [[ "$(ls -A "$dropin_dir")" == "" || "$(ls -A "$dropin_dir")" == "$(basename "$dropin")" ]]
+  [[ -z "$(grep -ls '^ExecStart' "$dropin_dir"/*.conf | grep -vxF "$dropin")" ]]
 }
 
 check_service_unit() {
   [[ -f "$unit_file" ]] || fail "$unit_file is missing"
   grep -q "^ExecStart=$official_runtimes/.*/t3 __service-launcher" "$unit_file" \
     || fail "$unit_file no longer starts the official launcher; look before switching"
-  dropin_dir_holds_only_ours || fail "$dropin_dir holds drop-ins this script did not write"
+  only_we_set_the_program || fail "$dropin_dir holds another drop-in that sets ExecStart"
 }
 
 install_fork_service() {
@@ -24,9 +24,10 @@ install_fork_service() {
     "# Written by scripts/sth/switch.sh in the T3 Code fork; scripts/sth/rollback.sh removes it." \
     "[Service]" \
     "Environment=T3CODE_LAN=true" \
+    "Environment=T3CODE_TELEMETRY_ENABLED=false" \
     "ExecStart=" \
     "ExecStart=$fork_executable serve" > "$dropin"
-  say "wrote $dropin (ExecStart=$fork_executable serve, T3CODE_LAN=true)"
+  say "wrote $dropin (ExecStart=$fork_executable serve, T3CODE_LAN=true, usage reporting off)"
 }
 
 remove_fork_service() {

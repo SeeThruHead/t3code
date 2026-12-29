@@ -18,6 +18,8 @@ build() {
   mkdir -p "$build_dir/resource-monitor/$resource_key"
   cp "native/resource-monitor/target/$rust_target/release/t3-resource-monitor" \
     "$build_dir/resource-monitor/$resource_key/t3-resource-monitor"
+  local node_version
+  node_version="$(jq -r '.engines.node' package.json)"
   step "Build single executable on Node $node_version"
   (cd apps/server && T3CODE_TELEMETRY_CHANNEL=dev heavy_if_available vp env exec --node "$node_version" vp run build:exe)
 }

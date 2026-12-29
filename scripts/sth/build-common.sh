@@ -2,7 +2,6 @@
 
 readonly repo_url="git@github.com:SeeThruHead/t3code.git"
 readonly crew_url="git@github.com:SeeThruHead/t3code-crew.git"
-readonly node_version="26.14.0"
 readonly fork_home="$HOME/.local/share/t3-fork"
 readonly build_dir="$fork_home/build/$tag"
 readonly source_dir="$build_dir/src"

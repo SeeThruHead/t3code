@@ -1,24 +1,30 @@
 # Running this fork on Shane's machines
 
-This fork's `main` is an upstream release tag (now `v0.1.17`) plus Shane's own commits, kept linear. It stays on a release tag, not upstream `main`, so the official runtime of the same version can always take over the same `~/.t3` database again, and the installed desktop app (which supplies the desktop bridge) matches the fork's frontend. Moving to a newer upstream release means rebasing `main` onto that tag.
+This fork's `main` is an upstream commit plus Shane's own commits on top. Since `v0.1.18-sth.1` that upstream commit is not a release: it is the open captains change (pingdotgg/t3code#67294, at `96a48f2c947`), which sits between the releases 0.1.18 and 0.1.19, plus the follow-up that keeps a captain's group together in the sidebar (#68514).
+
+Two things follow. The database is newer than any official release's, so an official runtime can't take it over again: going back means the saved chats plus the previous fork build, which `upgrade.sh` does (below), not `rollback.sh`. And the official desktop app is a little older than the fork's frontend, though both speak the same protocol version (2).
+
+Once captains are in an upstream release, rebase `main` onto that release's tag and drop the captains commits. Then `main` is on a release again and the official runtime of that version can take over.
 
 The same tag runs everywhere: STHDEV (Linux x64, background service under systemd) and the Macs (macOS arm64, the desktop app). Each machine builds it for itself: STHDEV with `release.sh` and `switch.sh`, a Mac with `desktop-release.sh` and `desktop-switch.sh` (below). A Mac also builds `release.sh` for the `t3` CLI.
+
+With Captain mode on (Settings, Labs), the sidebar shows a Crew / Threads switch, because captains and dragging threads into them live in T3's own list.
 
 The web app is built with the Crew plugin (`SeeThruHead/t3code-crew`) cloned into `apps/web/plugins/crew` at the commit in `crew.ref`. To ship a Crew change, put its full commit hash in `crew.ref` on `main`, then release and switch to a new tag. Building `apps/web` in a clone does not change an app that runs the fork's desktop build.
 
 ## Release: tag, build, install
 
 ```sh
-scripts/sth/release.sh v0.1.17-sth.1
+scripts/sth/release.sh v0.1.18-sth.1
 ```
 
 1. Tags `origin/main` with the tag and pushes it, unless origin already has the tag.
-2. Clones the tag into `~/.local/share/t3-fork/build/<tag>/src`, clones Crew at `crew.ref`, runs `vp i`, stamps the version, and builds as upstream's release workflow does: `vp run --filter t3 build` (web client and server bundle), the Rust resource monitor for this host, `build:exe` on Node 26.14.0, then `scripts/build-cli-archive.ts`.
+2. Clones the tag into `~/.local/share/t3-fork/build/<tag>/src`, clones Crew at `crew.ref`, runs `vp i`, stamps the version, and builds as upstream's release workflow does: `vp run --filter t3 build` (web client and server bundle), the Rust resource monitor for this host, `build:exe` on the Node version in `engines.node`, then `scripts/build-cli-archive.ts`.
 3. Runs upstream's `scripts/smoke-cli-archive.ts` on a throwaway home under `~/tmp/t3-fork-smoke`.
 4. Extracts the archive into `~/.local/share/t3-fork/versions/<tag>/`, the same layout as `~/.t3/runtime/versions/<version>/` (`t3`, `client/`, `lib/`, `node_modules/`, `resource-monitor/`). It never writes inside `~/.t3`.
 5. Checks the install: `t3 --version`, `t3 thread send --help` offers `--mode`, and `client/` holds Crew code.
 
-Tag `v0.1.17-sth.N` reports the version `0.1.17+sth.N`. The `+` part is semver build metadata, so T3's version checks see it as stable 0.1.17, the same as the desktop and phone apps.
+The tag takes the version upstream's `package.json` carries on that commit: tag `v0.1.18-sth.N` reports the version `0.1.18+sth.N`. The `+` part is semver build metadata, so T3's version checks see it as stable 0.1.18.
 
 On Linux the archive script expects an Ubuntu host. On Arch the build puts `shims/dpkg-query` on `PATH`, which answers its two libatomic questions from pacman, and it needs `patchelf` (`brew install patchelf`). On macOS the binary is signed ad hoc.
 
@@ -46,14 +52,27 @@ Because the fork app is signed ad hoc, macOS treats it as a different app: the f
 
 Where the desktop app stays the official build (a machine on `switch.sh` with the app as a client), point it at the fork's web client with **View → Use Custom Frontend…** and the folder `~/.local/share/t3-fork/versions/<tag>/client`. After switching to a new tag, choose the new tag's folder.
 
+## Upgrade the background service
+
+```sh
+systemd-run --user --collect --unit=t3-upgrade -E PATH="$PATH" "$PWD/scripts/sth/upgrade.sh" v0.1.18-sth.1
+scripts/sth/upgrade.sh --undo v0.1.18-sth.1
+```
+
+`upgrade.sh` waits until no agent is working (`--now` skips the wait, and after 30 minutes it gives up without changing anything), stops T3, saves the chat database and settings to `~/.local/share/t3-fork/backup/before-<tag>/`, runs `switch.sh`, and checks that the new server answers with the right version, stays up and has every thread. If it doesn't, it puts the saved chats and the previous fork build back by itself. `--undo` does the same later; messages written since the upgrade stay in `after-<time>/written/` beside the saved copy.
+
+Run it outside the T3 service, as above: stopping T3 kills everything started from an agent.
+
 ## Switch and roll back
 
 ```sh
-scripts/sth/switch.sh v0.1.17-sth.1
+scripts/sth/switch.sh v0.1.18-sth.1
 scripts/sth/rollback.sh
 ```
 
-`switch.sh` saves the official `~/.local/bin/t3` to `~/.local/share/t3-fork/backup/t3.wrapper.official`, points the wrapper at the fork, and makes the background service run `<install>/t3 serve` with `T3CODE_LAN=true`:
+`switch.sh` on its own saves nothing. `rollback.sh` goes back to the official runtime, which only works while that runtime can read the database (see the top).
+
+`switch.sh` saves the official `~/.local/bin/t3` to `~/.local/share/t3-fork/backup/t3.wrapper.official`, points the wrapper at the fork, and makes the background service run `<install>/t3 serve` with `T3CODE_LAN=true` and usage reporting off (`T3CODE_TELEMETRY_ENABLED=false`, Linux only; the Mac sets it with `launchctl setenv`):
 
 - Linux: adds the drop-in `~/.config/systemd/user/t3code.service.d/50-t3-fork.conf`, reloads systemd and restarts the unit.
 - macOS: saves the official `~/Library/LaunchAgents/com.t3tools.t3code.service.plist` to `~/.local/share/t3-fork/backup/`, writes a fork plist (marked with the `T3_FORK_TAG` variable), and boots the job out and back in.
