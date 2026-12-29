@@ -30,7 +30,9 @@ import {
   launchModelSelection,
   readLatestMessages,
   resolveProject,
+  sendThreadMessage,
   threadCommand,
+  ThreadToolFailedError,
   ThreadToolSessionConnector,
   type ThreadTools,
   waitForRun,
@@ -474,8 +476,62 @@ it.effect("send answers the question a thread waits on instead of queuing behind
     yield* send("Start over", "--fresh");
     assert.deepStrictEqual(calls.at(-1), {
       tool: "t3_thread_send",
-      args: { threadId, message: "Start over", mode: "queue", freshContext: true },
+      args: { threadId, message: "Start over", mode: "auto", freshContext: true },
     });
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(
+      Layer.mergeAll(
+        NodeServices.layer,
+        NodeCrypto.layer,
+        NetService.layer,
+        ConfigProvider.layer(ConfigProvider.fromEnv({ env: { T3CODE_PORT: "3773" } })),
+      ),
+    ),
+  ),
+);
+
+it.effect("send without --mode asks the server to steer, not queue", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-thread-send-auto-" });
+    yield* persistServerRuntimeState({
+      path: path.join(baseDir, "userdata", "server-runtime.json"),
+      state: yield* makePersistedServerRuntimeState({
+        config: { host: "127.0.0.1", devUrl: undefined },
+        port: 3_773,
+      }),
+    });
+    const calls: Array<{ readonly tool: string; readonly args: unknown }> = [];
+    yield* Command.runWith(threadCommand, { version: "0.0.0" })([
+      "send",
+      threadId,
+      "hi",
+      "--base-dir",
+      baseDir,
+    ]).pipe(
+      provideToolSession((tool, args) => {
+        calls.push({ tool, args });
+        return Effect.succeed({
+          structuredContent:
+            tool === "t3_pending_request"
+              ? { requestIds: [] }
+              : {
+                  threadId,
+                  messageId: "message-1",
+                  runId,
+                  status: "running",
+                  delivery: "steered",
+                },
+        });
+      }),
+    );
+    assert.deepStrictEqual(calls.at(-1), {
+      tool: "t3_thread_send",
+      args: { threadId, message: "hi", mode: "auto" },
+    });
+    assert.strictEqual((yield* TestConsole.logLines).at(-1), "Sent.");
   }).pipe(
     Effect.scoped,
     Effect.provide(
@@ -888,6 +944,51 @@ it.effect("--wait stops when the thread waits for an answer instead of polling f
     });
 
     assert.deepStrictEqual(yield* waitForRun(tools, threadId, runId), { type: "needs_input" });
+  }),
+);
+
+it.effect(
+  "send passes --mode to the server, so auto steers a running turn instead of queueing",
+  () =>
+    Effect.gen(function* () {
+      const sent = { threadId, runId, delivery: "steered" };
+      const { tools, calls } = scriptedTools({ t3_thread_send: [sent, sent] });
+
+      const send = { threadId, message: "hi", output: {} };
+      yield* sendThreadMessage(tools, { ...send, mode: "auto", fresh: false });
+      yield* sendThreadMessage(tools, { ...send, mode: "queue", fresh: true });
+
+      assert.deepStrictEqual(
+        calls.map((entry) => entry.args),
+        [
+          { threadId, message: "hi", mode: "auto" },
+          { threadId, message: "hi", mode: "queue", freshContext: true },
+        ],
+      );
+    }),
+);
+
+it.effect("send queues the message when the server refuses the requested mode", () =>
+  Effect.gen(function* () {
+    const sent = { threadId, runId, delivery: "queued" };
+    const calls: Array<unknown> = [];
+    const call = ((_tool: string, args: Readonly<Record<string, unknown>>) => {
+      calls.push(args);
+      return args["mode"] === "auto"
+        ? Effect.fail(new ThreadToolFailedError({ tool: "t3_thread_send", detail: "no auto" }))
+        : Effect.succeed(sent);
+    }) as ThreadTools["call"];
+
+    const result = yield* sendThreadMessage(
+      { call },
+      { threadId, message: "hi", mode: "auto", fresh: false, output: {} },
+    );
+
+    assert.deepStrictEqual(result, sent);
+    assert.deepStrictEqual(calls, [
+      { threadId, message: "hi", mode: "auto" },
+      { threadId, message: "hi", mode: "queue" },
+    ]);
   }),
 );
 

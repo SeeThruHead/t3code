@@ -1361,6 +1361,44 @@ const answerPendingQuestion = Effect.fn("cli.thread.answerPendingQuestion")(func
   return requestId;
 });
 
+const sendModeFlag = Flag.Literals("mode", ["queue", "auto", "steer"]).pipe(
+  Flag.withDescription(
+    "auto: steers a running turn, starts an idle thread. queue: this fork's server treats it as auto; an official server makes it the next turn. steer: joins the running turn.",
+  ),
+  Flag.withDefault("auto" as const),
+);
+
+export const sendThreadMessage = (
+  tools: ThreadTools,
+  input: {
+    readonly threadId: ThreadId;
+    readonly message: string;
+    readonly mode: "queue" | "auto" | "steer";
+    readonly fresh: boolean;
+    readonly output: Effect.Success<ReturnType<typeof readOutputSchema>>;
+  },
+) => {
+  const send = (mode: "queue" | "auto" | "steer") =>
+    tools.call(
+      "t3_thread_send",
+      {
+        threadId: input.threadId,
+        message: input.message,
+        mode,
+        ...(input.fresh ? { freshContext: true } : {}),
+        ...input.output,
+      },
+      OrchestratorMcpThreadSendResult,
+    );
+  const queueInstead = (refused: ThreadToolFailedError) =>
+    Console.error(`--mode ${input.mode} was refused (${refused.detail}); queueing instead.`).pipe(
+      Effect.andThen(send("queue")),
+    );
+  return input.mode === "queue"
+    ? send("queue")
+    : send(input.mode).pipe(Effect.catchTags({ ThreadToolFailedError: queueInstead }));
+};
+
 const threadSendCommand = Command.make("send", {
   ...projectLocationFlags,
   thread: threadArgument,
@@ -1371,12 +1409,13 @@ const threadSendCommand = Command.make("send", {
     ),
     Flag.withDefault(false),
   ),
+  mode: sendModeFlag,
   outputSchema: outputSchemaFlag,
   wait: waitFlag,
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Send a message to a thread. A busy thread gets it as its next turn; nothing is interrupted. A thread waiting on a question gets it as the answer.",
+    "Send a message to a thread. It steers a running turn or starts an idle thread. A thread waiting on a question gets it as the answer.",
   ),
   Command.withHandler((flags) =>
     Effect.gen(function* () {
@@ -1405,17 +1444,13 @@ const threadSendCommand = Command.make("send", {
               ? printJson({ threadId, requestId, delivery: "answered" })
               : Console.log("Answered.");
           }
-          const sent = yield* tools.call(
-            "t3_thread_send",
-            {
-              threadId,
-              message,
-              mode: "queue",
-              ...(flags.fresh ? { freshContext: true } : {}),
-              ...output,
-            },
-            OrchestratorMcpThreadSendResult,
-          );
+          const sent = yield* sendThreadMessage(tools, {
+            threadId,
+            message,
+            mode: flags.mode,
+            fresh: flags.fresh,
+            output,
+          });
           if (flags.wait) {
             return yield* finishRun(tools, {
               threadId,
