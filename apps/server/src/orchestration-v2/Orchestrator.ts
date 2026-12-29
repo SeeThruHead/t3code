@@ -1422,9 +1422,13 @@ type MessageDispatchCommand = Extract<
   { readonly type: "message.dispatch" }
 >;
 
-function queuedARun(storedEvents: ReadonlyArray<OrchestrationV2StoredEvent>): boolean {
-  return storedEvents.some(
-    ({ event }) => event.type === "run.created" && event.payload.status === "queued",
+function threadsWithNewQueuedRuns(
+  storedEvents: ReadonlyArray<OrchestrationV2StoredEvent>,
+): ReadonlySet<ThreadId> {
+  return new Set(
+    storedEvents.flatMap(({ event }) =>
+      event.type === "run.created" && event.payload.status === "queued" ? [event.threadId] : [],
+    ),
   );
 }
 
@@ -22203,13 +22207,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }),
       );
     }
-    if (
-      turnStartsWaitForQuiet &&
-      command.type === "message.dispatch" &&
-      command.steerFollowUpOfRunId === undefined &&
-      queuedARun(committed.storedEvents)
-    ) {
-      yield* mapDispatchError(command)(startQueuedTurnWhenQuiet(command.threadId));
+    const placesASteer =
+      command.type === "message.dispatch" && command.steerFollowUpOfRunId !== undefined;
+    if (turnStartsWaitForQuiet && !placesASteer) {
+      yield* mapDispatchError(command)(
+        Effect.forEach(
+          threadsWithNewQueuedRuns(committed.storedEvents),
+          (threadId) => startQueuedTurnWhenQuiet(threadId),
+          { discard: true },
+        ),
+      );
     }
     if (
       command.type === "notification.delivery.accept" ||

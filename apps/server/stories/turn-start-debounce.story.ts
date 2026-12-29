@@ -162,6 +162,25 @@ describe("Spec: Turn Start Debounce", () => {
     );
   });
 
+  it.effect("starts the answer to a question the agent left open when its turn ended", () => {
+    const t1 = Thread.ref("debounce-late-answer");
+    return story(
+      Story.runningTurn(t1, "first"),
+      Story.emit(
+        Provider.userInputRequest(t1, {
+          id: "question",
+          responseMode: "message",
+          questions: [{ id: "q", header: "Confirm", question: "Continue?", options: [] }],
+        }),
+      ),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.when(Thread.respond(t1, "question", { answers: { q: "Yes" } })),
+      Story.advance("500 millis"),
+      Story.turnStarts(t1, /Continue\?\nYes/),
+      Story.emit(Provider.turnCompleted(t1)),
+    );
+  });
+
   it.effect("tells a captain to answer the user whose message joined a worker's report", () => {
     const captainStory = Story.make({
       name: "captain-turn-start-debounce",
